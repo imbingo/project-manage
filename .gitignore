@@ -6,6 +6,8 @@ miniapp/config.js
 *.key
 __pycache__/
 *.pyc
+.venv/
+.pytest_cache/
 
 local_desktop/build/
 local_desktop/dist/

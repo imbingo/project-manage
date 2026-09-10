@@ -44,29 +44,8 @@ if not exist "%~dp0local_desktop\main.py" (
     exit /b 1
 )
 
-call :find_desktop_python
-if errorlevel 1 goto no_python
-
-pushd "%~dp0local_desktop"
-echo Checking desktop dependencies...
-%PYTHON_CMD% -c "import PySide6, openpyxl" 2>nul
-if errorlevel 1 (
-    echo Installing PySide6 and openpyxl, please wait...
-    %PYTHON_CMD% -m pip install PySide6 openpyxl
-    if errorlevel 1 (
-        set DESKTOP_EXIT=%ERRORLEVEL%
-        popd
-        pause
-        exit /b %DESKTOP_EXIT%
-    )
-)
-
-echo Starting Project_Manage_LocalV3.1...
-%PYTHON_CMD% main.py
-set DESKTOP_EXIT=%ERRORLEVEL%
-popd
-if not "%DESKTOP_EXIT%"=="0" pause
-exit /b %DESKTOP_EXIT%
+call "%~dp0local_desktop\run_app.bat" %*
+exit /b %ERRORLEVEL%
 
 :find_python
 where py >nul 2>nul

@@ -322,7 +322,35 @@ def week_bounds(selected_date: str | None) -> tuple[str, str]:
     return start.isoformat(), end.isoformat()
 
 
+def _report_snapshot(project: Project, on_date: str) -> Project:
+    """Reconstruct progress/status at the cutoff without changing stored records."""
+    from dataclasses import replace
+
+    tasks = []
+    for task in project.tasks:
+        entries = [e for e in task.progressEntries if (normalize_date(e.entryDate) or e.entryDate) <= on_date]
+        _, actual = latest_progress(task, on_date)
+        completed = normalize_date(task.completedDate)
+        if completed and completed <= on_date:
+            status = "Closed"
+        elif entries:
+            status = "Closed" if actual >= 100 else "Ongoing" if actual > 0 else "Open"
+        elif task.status == "Closed":
+            status = "Open"
+        else:
+            status = task.status if task.startDate <= on_date else "Open"
+        tasks.append(replace(task, progressEntries=entries, status=status,
+                             completedDate=completed if completed and completed <= on_date else ""))
+    return replace(project, tasks=tasks)
+
+
+def _report_progress(project: Project, on_date: str) -> tuple[int, int]:
+    from dataclasses import replace
+    return project_progress(replace(project, tasks=[t for t in project.tasks if t.startDate <= on_date]))
+
+
 def export_weekly_report_excel(project: Project, week_start: str, week_end: str, path: Path) -> None:
+    project = _report_snapshot(project, week_end)
     wb = Workbook()
     header_fill = PatternFill("solid", fgColor="E5E7EB")
     section_fill = PatternFill("solid", fgColor="DBEAFE")
@@ -330,7 +358,7 @@ def export_weekly_report_excel(project: Project, week_start: str, week_end: str,
     thin = Side(style="thin", color="CBD5E1")
     border = Border(left=thin, right=thin, top=thin, bottom=thin)
     task_names = {task.id: task.title for task in project.tasks}
-    planned, actual = project_progress(project)
+    planned, actual = _report_progress(project, week_end)
 
     def setup_sheet(ws, widths: list[int]) -> None:
         ws.freeze_panes = "A2"
@@ -363,6 +391,7 @@ def export_weekly_report_excel(project: Project, week_start: str, week_end: str,
         ["一句话总结", project.summary, "", ""],
         ["TOP 风险", project.topRisk, "", ""],
         ["下一步计划", project.nextStep, "", ""],
+        ["统计口径", "进度与状态截至周末；总结、风险描述和任务基础信息为当前内容。", "", ""],
     ]
     for row in summary_rows:
         ws.append(row)
@@ -382,7 +411,7 @@ def export_weekly_report_excel(project: Project, week_start: str, week_end: str,
     ws = wb.create_sheet("任务进展")
     setup_sheet(ws, [10, 34, 14, 14, 14, 10, 14, 12, 12, 34])
     append_header(ws, ["风险", "任务", "负责人", "状态", "开始", "工期", "结束", "计划%", "实际%", "备注"])
-    for task in _sorted_tasks(project.tasks, week_end):
+    for task in _sorted_tasks([t for t in project.tasks if t.startDate <= week_end], week_end):
         p, a = latest_progress(task, week_end)
         overdue = _is_task_overdue(task, week_end)
         ws.append([task.risk, task.title, task.responsible, _status_label(task.status), task.startDate, task.duration, task_end_date(task), p, a, task.note])
@@ -423,11 +452,12 @@ def export_weekly_report_excel(project: Project, week_start: str, week_end: str,
 
 
 def export_project_briefing_ppt(project: Project, week_start: str, week_end: str, path: Path) -> None:
+    project = _report_snapshot(project, week_end)
     prs = Presentation()
     prs.slide_width = Inches(13.333)
     prs.slide_height = Inches(7.5)
     blank = prs.slide_layouts[6]
-    planned, actual = project_progress(project)
+    planned, actual = _report_progress(project, week_end)
     overdue = sum(1 for task in project.tasks if _is_task_overdue(task, week_end))
     logs = _weekly_logs(project, week_start, week_end)
 
@@ -445,12 +475,13 @@ def export_project_briefing_ppt(project: Project, week_start: str, week_end: str
 
     slide = add_slide("项目周报概览", project.summary or "本周项目状态汇总")
     _add_metric(slide, "Deadline", project.deadline, _deadline_delta_text(project.deadline, week_end), 0.65, 1.55)
-    _add_metric(slide, "计划进度", f"{planned}%", "基于任务最新计划进度", 3.75, 1.55)
-    _add_metric(slide, "实际进度", f"{actual}%", "基于任务最新实际进度", 6.85, 1.55, RGBColor(15, 118, 110))
+    _add_metric(slide, "计划进度", f"{planned}%", "截至所选周末", 3.75, 1.55)
+    _add_metric(slide, "实际进度", f"{actual}%", "截至所选周末", 6.85, 1.55, RGBColor(15, 118, 110))
     _add_metric(slide, "逾期任务", str(overdue), "截至本周末未关闭", 9.95, 1.55, RGBColor(220, 38, 38) if overdue else RGBColor(15, 118, 110))
     _add_panel(slide, "一句话总结", project.summary or "暂无一句话总结。", 0.65, 3.05, 3.8, 2.15, RGBColor(37, 99, 235))
     _add_panel(slide, "TOP 风险", project.topRisk or "暂无 TOP 风险。", 4.75, 3.05, 3.8, 2.15, RGBColor(220, 38, 38))
     _add_panel(slide, "下一步计划", project.nextStep or "暂无下一步计划。", 8.85, 3.05, 3.8, 2.15, RGBColor(15, 118, 110))
+    _add_text(slide, "进度与状态截至周末；项目描述和任务基础信息使用当前内容。", 0.65, 6.7, 12, 0.3, 10)
 
     slide = add_slide("本周完成与日报摘要")
     completed = [log for log in logs if log.result == "完成" or int(log.actualProgress) >= 100]
@@ -476,10 +507,10 @@ def export_project_briefing_ppt(project: Project, week_start: str, week_end: str
 
     slide = add_slide("任务进展")
     task_rows = []
-    for task in _sorted_tasks(project.tasks, week_end)[:10]:
+    for task in _sorted_tasks([t for t in project.tasks if t.startDate <= week_end], week_end):
         p, a = latest_progress(task, week_end)
         task_rows.append([task.risk, task.title, task.responsible, _status_label(task.status), task_end_date(task), f"{p}% / {a}%"])
-    _add_table(slide, ["风险", "任务", "负责人", "状态", "结束", "计划/实际"], task_rows or [["-", "暂无任务", "", "", "", ""]], 0.65, 1.55, 12.0, 4.95)
+    _add_table(slide, ["风险", "任务", "负责人", "状态", "结束", "计划/实际"], task_rows[:10] or [["-", "暂无任务", "", "", "", ""]], 0.65, 1.55, 12.0, 4.95)
 
     slide = add_slide("风险与延期")
     risk_rows = _risk_and_delay_rows(project, week_start, week_end)
@@ -487,8 +518,26 @@ def export_project_briefing_ppt(project: Project, week_start: str, week_end: str
 
     slide = add_slide("下周计划")
     _add_panel(slide, "项目下一步计划", project.nextStep or "暂无下一步计划。", 0.65, 1.45, 12.0, 1.4, RGBColor(15, 118, 110))
-    next_rows = [[task.risk, task.title, task.responsible, _status_label(task.status), task_end_date(task), task.note] for task in _next_week_tasks(project.tasks, week_end)[:8]]
-    _add_table(slide, ["风险", "任务", "负责人", "状态", "结束", "备注"], next_rows or [["-", "暂无未关闭任务", "", "", "", ""]], 0.65, 3.15, 12.0, 3.0)
+    next_rows = [[task.risk, task.title, task.responsible, _status_label(task.status), task_end_date(task), task.note] for task in _next_week_tasks(project.tasks, week_end)]
+    _add_table(slide, ["风险", "任务", "负责人", "状态", "结束", "备注"], next_rows[:6] or [["-", "暂无未关闭任务", "", "", "", ""]], 0.65, 3.15, 12.0, 3.0)
+
+    # Keep the five-page overview, then include every remaining record in appendices.
+    overflow = [
+        ("本周完成（续）", ["日期", "任务", "负责人", "实际完成", "实际%"],
+         [[l.date, _task_title(project, l.taskId), l.responsible, l.actualText, f"{l.actualProgress}%"] for l in completed[8:]]),
+        ("本周部分完成（续）", ["日期", "任务", "负责人", "计划/实际", "结果"],
+         [[l.date, _task_title(project, l.taskId), l.responsible, f"{l.plannedProgress}% / {l.actualProgress}%", l.result] for l in partial[8:]]),
+        ("任务进展（续）", ["风险", "任务", "负责人", "状态", "结束", "计划/实际"], task_rows[10:]),
+        ("风险与延期（续）", ["类型", "日期", "任务", "负责人", "说明", "原因"], risk_rows[9:]),
+        ("下周计划（续）", ["风险", "任务", "负责人", "状态", "结束", "备注"], next_rows[6:]),
+    ]
+    for title, headers, rows in overflow:
+        for offset in range(0, len(rows), 8):
+            slide = add_slide(title)
+            _add_table(slide, headers, rows[offset:offset + 8], 0.65, 1.55, 12, 4.95)
+    total = len(prs.slides)
+    for index, slide in enumerate(prs.slides, 1):
+        _add_text(slide, f"{index} / {total} · 超出摘要的记录见续页，长文本全文见本页备注", 0.65, 7.05, 12, 0.22, 9)
 
     prs.save(path)
 
@@ -520,7 +569,7 @@ def _sorted_tasks(tasks: list[Task], on_date: str) -> list[Task]:
 
 
 def _is_task_overdue(task: Task, on_date: str) -> bool:
-    return task.status != "Closed" and task_end_date(task) < on_date
+    return task.status != "Closed" and task.startDate <= on_date and task_end_date(task) < on_date
 
 
 def _deadline_delta_text(deadline: str, on_date: str) -> str:
@@ -543,7 +592,7 @@ def _risk_and_delay_rows(project: Project, week_start: str, week_end: str) -> li
     rows: list[list[str]] = []
     task_by_id = {task.id: task for task in project.tasks}
     for task in _sorted_tasks(project.tasks, week_end):
-        if task.risk == "H":
+        if task.risk == "H" and task.status != "Closed" and task.startDate <= week_end:
             rows.append(["高风险任务", "", task.title, task.responsible, f"{_status_label(task.status)}，结束 {task_end_date(task)}", task.note])
         if _is_task_overdue(task, week_end):
             rows.append(["逾期未关闭", task_end_date(task), task.title, task.responsible, f"截至 {week_end} 未关闭", task.note])
@@ -555,17 +604,19 @@ def _risk_and_delay_rows(project: Project, week_start: str, week_end: str) -> li
 
 
 def _next_week_tasks(tasks: list[Task], week_end: str) -> list[Task]:
-    next_start = add_days(week_end, 1)
     next_end = add_days(week_end, 7)
     candidates = [
         task
         for task in tasks
-        if task.status != "Closed" and (task.startDate <= next_end or task_end_date(task) >= next_start)
+        if task.status != "Closed" and task.startDate <= next_end
     ]
     return _sorted_tasks(candidates, next_end)
 
 
 def _add_text(slide, text: str, left: float, top: float, width: float, height: float, size: int = 12, bold: bool = False, color: RGBColor | None = None, align=None):
+    if len(str(text or "")) > 240:
+        notes = slide.notes_slide.notes_text_frame
+        notes.text += "\n" + str(text)
     box = slide.shapes.add_textbox(Inches(left), Inches(top), Inches(width), Inches(height))
     frame = box.text_frame
     frame.clear()
@@ -606,6 +657,8 @@ def _add_panel(slide, title: str, body: str, left: float, top: float, width: flo
 
 
 def _add_table(slide, headers: list[str], rows: list[list[str]], left: float, top: float, width: float, height: float):
+    notes = slide.notes_slide.notes_text_frame
+    notes.text += "\n" + " | ".join(headers) + "\n" + "\n".join(" | ".join(str(v) for v in row) for row in rows)
     row_count = max(2, len(rows) + 1)
     col_count = len(headers)
     table_shape = slide.shapes.add_table(row_count, col_count, Inches(left), Inches(top), Inches(width), Inches(height))

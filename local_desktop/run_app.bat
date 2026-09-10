@@ -1,11 +1,16 @@
 @echo off
+setlocal
 cd /d "%~dp0"
-echo Checking dependencies...
-python -c "import PySide6, openpyxl, pptx" 2>nul
-if errorlevel 1 (
-    echo Installing dependencies, please wait...
-    python -m pip install -r requirements.txt
+if exist "..\.venv\Scripts\python.exe" (
+    "..\.venv\Scripts\python.exe" bootstrap.py %*
+) else (
+    where py >nul 2>nul
+    if errorlevel 1 (
+        python bootstrap.py %*
+    ) else (
+        py -3 bootstrap.py %*
+    )
 )
-echo Starting Project_Manage_LocalV3.6.1...
-python main.py
-if errorlevel 1 pause
+set RESULT=%ERRORLEVEL%
+if not "%RESULT%"=="0" pause
+exit /b %RESULT%

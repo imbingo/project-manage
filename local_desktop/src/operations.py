@@ -133,6 +133,7 @@ def save_daily_log(workspace: Workspace, project: Project, log: DailyLog | None,
     old_task = next((task for task in project.tasks if task.id == old_task_id), None)
     if old_task and (old_task_id != log.taskId or old_date != log.date):
         old_task.progressEntries = [entry for entry in old_task.progressEntries if entry.entryDate != old_date]
+        sync_task_status_from_progress(old_task)
     task = next((item for item in project.tasks if item.id == log.taskId), None)
     if task:
         upsert_progress(task, log.date, int(log.plannedProgress), int(log.actualProgress))

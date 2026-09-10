@@ -1,4 +1,21 @@
-# Project_Manage_LocalV3.6.1
+# Project_Manage_LocalV3.7
+
+## V3.7 更新重点
+
+- 刷新到今天：顶部所有页面均可使用，更新选中日期、提醒和甘特图中心。普通保存保留当前日期与滚动位置。
+- 项目任务区扩大：摘要与详情默认收起，按需展开；左侧任务名称随拖拽分栏伸展，日期范围不再限制为 180 天。
+- 日报改关联后重新计算原任务状态；切换任务时自动带出新负责人的名字，仍可手动填写代办人。
+- 历史周报按所选周末统一计算进度、状态与逾期，排除尚未开始的远期任务；下周计划包含积压未完成任务和下周内开始的任务。
+- PPT 超出摘要页容量的记录自动追加续页，长文本全文保存在相应幻灯片备注中。
+- 安装位置、应用标识和快捷方式固定，新增 Windows 卸载入口。升级及卸载均保留 `%APPDATA%/ProjectDeskLocal`。
+- 支持从 V3.6.1 升级：删除指向默认旧安装位置的 V3.6.1 桌面快捷方式，保留旧程序文件以便回退。其他手动创建的旧快捷方式需自行取消固定或移除。
+
+历史还原边界：原 JSON 没有项目描述、任务名称、负责人和排期的版本历史，因此这些字段使用当前内容。没有进度记录且没有完成日期的旧任务无法准确还原过去状态；已关闭任务在这类历史报告中保守按未开始处理。未新增数据字段。
+
+## 推荐启动方式
+
+双击 `local_desktop/run_app.bat`，或在 PyCharm 运行 `local_desktop/bootstrap.py`。启动器使用仓库根目录 `.venv`，首次准备环境或依赖变动时安装完整依赖；首次需要 Python 3.10+ 和网络。
+`main.py --smoke-test` 使用临时演示数据验证界面和导出，不读取实际项目数据。
 
 ## V3.6.1 更新重点
 
@@ -108,10 +125,12 @@ cd local_desktop
 输出：
 
 ```text
-local_desktop/dist/Project_Manage_LocalV3.6.1/Project_Manage_LocalV3.6.1.exe
+local_desktop/dist/Project_Manage_LocalV3.7.exe
 ```
 
 ## 生成 Setup 安装程序
+
+构建前需要 Inno Setup 6，支持默认安装目录，也可使用 `build_setup.ps1 -Compiler "完整路径\ISCC.exe"` 指定编译器。安装包不需要目标电脑安装 Python。
 
 ```powershell
 cd local_desktop
@@ -121,13 +140,13 @@ cd local_desktop
 输出：
 
 ```text
-local_desktop/dist/Project_Manage_LocalV3.6.1_Setup.exe
+local_desktop/dist/Project_Manage_LocalV3.7_Setup.exe
 ```
 
 安装程序会把主程序安装到：
 
 ```text
-%LOCALAPPDATA%/Programs/Project_Manage_LocalV3.6.1
+%LOCALAPPDATA%/Programs/ProjectManageLocal
 ```
 
 ## 与网页版差异

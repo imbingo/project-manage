@@ -7,7 +7,7 @@ import tempfile
 from datetime import date
 from pathlib import Path
 
-from PySide6.QtCore import QDate, QEvent, QPoint, QPointF, QRectF, QSize, Qt
+from PySide6.QtCore import QDate, QEvent, QPoint, QPointF, QRectF, QSize, Qt, QTimer
 from PySide6.QtGui import QAction, QColor, QFont, QIcon, QPainter, QPen, QPixmap
 from PySide6.QtWidgets import (
     QAbstractItemView,
@@ -29,10 +29,12 @@ from PySide6.QtWidgets import (
     QMainWindow,
     QMenu,
     QProgressBar,
+    QScrollArea,
     QPushButton,
     QSizePolicy,
     QSplitter,
     QSpinBox,
+    QStyle,
     QStackedWidget,
     QTableWidget,
     QTableWidgetItem,
@@ -81,7 +83,7 @@ from .storage import data_dir, load_workspace, save_workspace
 STATUS_LABELS = {"Open": "未开始", "Ongoing": "进行中", "Closed": "已关闭"}
 RISK_COLORS = {"H": "#dc2626", "M": "#d97706", "L": "#0f766e"}
 STATUS_COLORS = {"Open": "#64748b", "Ongoing": "#2563eb", "Closed": "#0f766e"}
-APP_USER_MODEL_ID = "imbingo.ProjectManageLocal.V361"
+APP_USER_MODEL_ID = "imbingo.ProjectManageLocal"
 
 
 QSS = """
@@ -695,7 +697,7 @@ class DailyDialog(AppDialog):
         elif selected_task_id:
             self.task.setCurrentIndex(max(0, self.task.findData(selected_task_id)))
         self._fill_responsible_from_selected_task(force=not bool(log and log.responsible))
-        self.task.currentIndexChanged.connect(lambda _index: self._fill_responsible_from_selected_task(force=False))
+        self.task.currentIndexChanged.connect(lambda _index: self._fill_responsible_from_selected_task(force=True))
 
         form = self.form
         form.addRow("关联任务", self.task)
@@ -953,13 +955,15 @@ class TaskPlanWidget(QAbstractScrollArea):
         self.on_task_edit = None
         self.on_date_selected = None
         self.min_left_width = 520
-        self.max_left_width = 640
+        self.max_left_width = 900
         self.min_timeline_width = 340
         self.divider_width = 8
-        self.left_width = 540
+        self.left_width = 640
+        self.preferred_left_width = 640
+        self._center_date = None
         self._dragging_divider = False
         self.header_height = 56
-        self.row_height = 62
+        self.row_height = 52
         self.day_width = 64
         self.setMouseTracking(True)
         self.setFrameShape(QFrame.NoFrame)
@@ -971,26 +975,37 @@ class TaskPlanWidget(QAbstractScrollArea):
         return QSize(1280, 560)
 
     def minimumSizeHint(self) -> QSize:
-        return QSize(920, 360)
+        return QSize(920, 260)
 
     def set_project(self, project: Project | None, selected_date: str, selected_task_id: str | None = None) -> None:
+        changed_project = self.project is None or project is None or self.project.id != project.id
         self.project = project
         self.rows = ordered_tasks(project.tasks) if project else []
         self.selected_date = selected_date or today()
         self.selected_task_id = selected_task_id
         self.dates = self._date_range()
         self._update_scrollbars()
+        if changed_project:
+            self.center_on_date(today())
         self.viewport().update()
 
     def _date_range(self) -> list[str]:
         if not self.project or not self.project.tasks:
-            return [add_days(self.selected_date, index) for index in range(28)]
+            return [add_days(min(self.selected_date, today()), index - 30) for index in range(days_between(min(self.selected_date, today()), max(self.selected_date, today())) + 61)]
         starts = [task.startDate for task in self.project.tasks] + [self.selected_date, today()]
         ends = [task_end_date(task) for task in self.project.tasks] + [self.selected_date, today()]
-        start = add_days(min(starts), -2)
-        end = add_days(max(ends), 8)
-        total = min(max(days_between(start, end) + 1, 28), 180)
+        start = add_days(min(starts), -30)
+        end = add_days(max(ends), 30)
+        total = max(days_between(start, end) + 1, 61)
         return [add_days(start, index) for index in range(total)]
+
+    def center_on_date(self, value: str) -> None:
+        if not self.dates or value < self.dates[0] or value > self.dates[-1]:
+            return
+        self._center_date = value
+        visible = max(1, self.viewport().width() - self.left_width)
+        target = (days_between(self.dates[0], value) + 0.5) * self.day_width - visible / 2
+        self.horizontalScrollBar().setValue(round(target))
 
     def _update_scrollbars(self) -> None:
         self._fit_left_width()
@@ -1007,15 +1022,16 @@ class TaskPlanWidget(QAbstractScrollArea):
         viewport_width = max(1, self.viewport().width())
         if viewport_width >= self.min_left_width + self.min_timeline_width:
             max_left = min(self.max_left_width, viewport_width - self.min_timeline_width)
-            self.left_width = max(self.min_left_width, min(self.left_width, max_left))
+            self.left_width = max(self.min_left_width, min(self.preferred_left_width, max_left))
         else:
-            self.left_width = max(360, min(self.left_width, viewport_width - 260))
+            self.left_width = max(360, min(self.preferred_left_width, viewport_width - 260))
 
     def _set_left_width(self, width: int) -> None:
         viewport_width = max(1, self.viewport().width())
         lower = 360 if viewport_width < self.min_left_width + self.min_timeline_width else self.min_left_width
         upper = min(self.max_left_width, max(lower, viewport_width - 260))
         self.left_width = max(lower, min(width, upper))
+        self.preferred_left_width = self.left_width
         self._update_scrollbars()
         self.viewport().update()
 
@@ -1050,7 +1066,7 @@ class TaskPlanWidget(QAbstractScrollArea):
         font = painter.font()
         font.setBold(True)
         painter.setFont(font)
-        headers = [("风险", 14, 48), ("任务名称", 76, 218), ("负责人", 310, 74), ("状态", 400, 68), ("实际", 476, 40)]
+        headers = [("风险", 14, 48), ("任务名称", 64, self.left_width - 290), ("负责人", self.left_width - 218, 74), ("状态", self.left_width - 130, 68), ("实际", self.left_width - 54, 40)]
         painter.save()
         painter.setClipRect(QRectF(0, 0, self.left_width, self.header_height))
         for label, x, w in headers:
@@ -1108,29 +1124,30 @@ class TaskPlanWidget(QAbstractScrollArea):
         risk_color = QColor(RISK_COLORS.get(task.risk, "#64748b"))
         painter.setPen(Qt.NoPen)
         painter.setBrush(QColor(risk_color.red(), risk_color.green(), risk_color.blue(), 32))
-        painter.drawRoundedRect(QRectF(14, y + 17, 34, 28), 14, 14)
+        painter.drawRoundedRect(QRectF(14, y + 12, 34, 28), 14, 14)
         painter.setPen(risk_color)
         font = painter.font()
         font.setBold(True)
         painter.setFont(font)
-        painter.drawText(QRectF(14, y + 17, 34, 28), Qt.AlignCenter, task.risk)
-        title_x = 76 + depth * 16
+        painter.drawText(QRectF(14, y + 12, 34, 28), Qt.AlignCenter, task.risk)
+        title_x = 64 + min(depth, 6) * 16
+        title_width = max(30, self.left_width - 226 - title_x)
         painter.setPen(QColor("#111827"))
         font.setBold(self._has_children(task))
         painter.setFont(font)
-        title = elide(task.title, 19 - depth)
-        painter.drawText(QRectF(title_x, y + 9, 220 - depth * 16, 24), Qt.AlignVCenter | Qt.AlignLeft, title)
+        title = painter.fontMetrics().elidedText(task.title, Qt.ElideRight, int(title_width))
+        painter.drawText(QRectF(title_x, y + 4, title_width, 24), Qt.AlignVCenter | Qt.AlignLeft, title)
         font.setBold(False)
         painter.setFont(font)
         painter.setPen(QColor("#64748b"))
-        painter.drawText(QRectF(title_x, y + 33, 220 - depth * 16, 20), Qt.AlignVCenter | Qt.AlignLeft, f"结束日期 {task_end_date(task)[5:]}")
+        painter.drawText(QRectF(title_x, y + 29, title_width, 20), Qt.AlignVCenter | Qt.AlignLeft, painter.fontMetrics().elidedText(f"结束日期 {task_end_date(task)[5:]}", Qt.ElideRight, int(title_width)))
         painter.setPen(QColor("#334155"))
-        painter.drawText(QRectF(310, y, 80, self.row_height), Qt.AlignVCenter | Qt.AlignLeft, elide(task.responsible, 6))
-        self._paint_pill(painter, QRectF(400, y + 17, 66, 28), STATUS_LABELS.get(task.status, task.status), STATUS_COLORS.get(task.status, "#64748b"))
+        painter.drawText(QRectF(self.left_width - 218, y, 80, self.row_height), Qt.AlignVCenter | Qt.AlignLeft, painter.fontMetrics().elidedText(task.responsible, Qt.ElideRight, 80))
+        self._paint_pill(painter, QRectF(self.left_width - 130, y + 12, 66, 28), STATUS_LABELS.get(task.status, task.status), STATUS_COLORS.get(task.status, "#64748b"))
         painter.setPen(QColor("#0f766e") if entry.actualProgress > 0 else QColor("#64748b"))
         font.setBold(True)
         painter.setFont(font)
-        painter.drawText(QRectF(476, y, 40, self.row_height), Qt.AlignVCenter | Qt.AlignRight, f"{entry.actualProgress}%")
+        painter.drawText(QRectF(self.left_width - 54, y, 44, self.row_height), Qt.AlignVCenter | Qt.AlignRight, f"{entry.actualProgress}%")
         font.setBold(False)
         painter.setFont(font)
 
@@ -1283,6 +1300,12 @@ class TaskPlanWidget(QAbstractScrollArea):
         return bool(self.project and any(item.parentId == task.id for item in self.project.tasks))
 
 
+class TaskWorkspace(QWidget):
+    def heightForWidth(self, width: int) -> int:
+        # Let the expanding timeline consume remaining space, not its ideal height.
+        return self.minimumSizeHint().height()
+
+
 class MainWindow(QMainWindow):
     def __init__(self) -> None:
         super().__init__()
@@ -1291,12 +1314,13 @@ class MainWindow(QMainWindow):
         self.selected_task_id: str | None = None
         self.selected_log_id: str | None = None
         self.active_page_name = "任务计划"
-        self.setWindowTitle("Project_Manage_LocalV3.6.1")
+        self.setWindowTitle(APP_VERSION)
         self.setWindowIcon(app_icon())
         self.resize(1680, 980)
         self.setMinimumSize(1280, 760)
         self._build_ui()
         self.refresh()
+        QTimer.singleShot(0, lambda: self.plan.center_on_date(today()))
 
     def current_project(self) -> Project | None:
         for project in self.workspace.projects:
@@ -1361,6 +1385,11 @@ class MainWindow(QMainWindow):
         layout.addSpacing(8)
         layout.addWidget(self.appbar_page_label)
         layout.addStretch()
+        self.refresh_today_button = QPushButton("刷新到今天")
+        self.refresh_today_button.setIcon(self.style().standardIcon(QStyle.SP_BrowserReload))
+        self.refresh_today_button.setToolTip("更新日期与提醒，并将甘特图定位到今天")
+        self.refresh_today_button.clicked.connect(self.refresh_today)
+        layout.addWidget(self.refresh_today_button)
         min_button = QPushButton("-")
         max_button = QPushButton("□")
         close_button = QPushButton("x")
@@ -1380,22 +1409,49 @@ class MainWindow(QMainWindow):
         return appbar
 
     def _build_task_plan_page(self) -> QWidget:
-        content = QWidget()
+        content = TaskWorkspace()
         layout = QVBoxLayout(content)
         layout.setContentsMargins(0, 0, 0, 0)
-        layout.setSpacing(14)
+        layout.setSpacing(8)
         layout.addWidget(self._build_topbar())
         layout.addLayout(self._build_status_cards())
-        layout.addLayout(self._build_briefs_and_focus())
+        toggles = QHBoxLayout()
+        self.brief_toggle = QToolButton()
+        self.brief_toggle.setText("项目摘要与风险")
+        self.brief_toggle.setCheckable(True)
+        self.brief_toggle.setArrowType(Qt.RightArrow)
+        self.brief_toggle.setToolButtonStyle(Qt.ToolButtonTextBesideIcon)
+        self.detail_toggle = QToolButton()
+        self.detail_toggle.setText("任务详情 / 日报")
+        self.detail_toggle.setCheckable(True)
+        self.detail_toggle.setArrowType(Qt.RightArrow)
+        self.detail_toggle.setToolButtonStyle(Qt.ToolButtonTextBesideIcon)
+        toggles.addWidget(self.brief_toggle)
+        toggles.addWidget(self.detail_toggle)
+        toggles.addStretch()
+        layout.addLayout(toggles)
+        self.briefs = QWidget()
+        self.briefs.setLayout(self._build_briefs_and_focus())
+        self.briefs.hide()
+        layout.addWidget(self.briefs)
         splitter = QSplitter(Qt.Vertical)
         splitter.setChildrenCollapsible(False)
         splitter.addWidget(self._build_plan_panel())
         splitter.addWidget(self._build_bottom_area())
+        self.context_tabs.hide()
+        self.brief_toggle.toggled.connect(self.briefs.setVisible)
+        self.brief_toggle.toggled.connect(lambda checked: self.brief_toggle.setArrowType(Qt.DownArrow if checked else Qt.RightArrow))
+        self.detail_toggle.toggled.connect(self.context_tabs.setVisible)
+        self.detail_toggle.toggled.connect(lambda checked: self.detail_toggle.setArrowType(Qt.DownArrow if checked else Qt.RightArrow))
         splitter.setStretchFactor(0, 5)
         splitter.setStretchFactor(1, 1)
         splitter.setSizes([560, 190])
         layout.addWidget(splitter, 1)
-        return content
+        scroll = QScrollArea()
+        scroll.setWidgetResizable(True)
+        scroll.setFrameShape(QFrame.NoFrame)
+        scroll.setWidget(content)
+        return scroll
 
     def _build_topbar(self) -> QFrame:
         top = QFrame()
@@ -1404,7 +1460,7 @@ class MainWindow(QMainWindow):
         top_layout = QHBoxLayout(top)
         top_layout.setContentsMargins(22, 14, 22, 14)
         title_box = QVBoxLayout()
-        eyebrow = QLabel("Project_Manage_LocalV3.6.1")
+        eyebrow = QLabel(APP_VERSION)
         eyebrow.setStyleSheet("color:#2563eb;font-weight:900;font-size:12px;")
         self.title = QLabel()
         self.title.setStyleSheet("font-size:26px;font-weight:900;")
@@ -1417,8 +1473,8 @@ class MainWindow(QMainWindow):
         top_layout.addLayout(title_box, 1)
 
         self.project_select = QComboBox()
-        self.project_select.setMinimumWidth(210)
-        self.project_select.setMaximumWidth(280)
+        self.project_select.setMinimumWidth(180)
+        self.project_select.setMaximumWidth(240)
         self.project_select.currentIndexChanged.connect(self._select_project)
         picker_box = QVBoxLayout()
         picker_label = QLabel("当前项目")
@@ -1537,7 +1593,7 @@ class MainWindow(QMainWindow):
         label = QLabel("项目状态")
         label.setStyleSheet("color:#94a3b8;font-weight:800;")
         value = QLabel("进行中")
-        value.setStyleSheet("color:white;font-size:24px;font-weight:900;")
+        value.setStyleSheet("color:#18354f;font-size:24px;font-weight:900;")
         note = QLabel("风险偏高")
         note.setStyleSheet("color:#fbbf24;font-weight:800;")
         box.addWidget(label)
@@ -1620,7 +1676,7 @@ class MainWindow(QMainWindow):
         header = QHBoxLayout()
         title = QLabel("任务计划视图")
         title.setStyleSheet("font-size:20px;font-weight:900;")
-        subtitle = QLabel("左侧冻结任务字段 + 右侧横向甘特时间轴")
+        subtitle = QLabel("")
         subtitle.setStyleSheet("color:#64748b;")
         header.addWidget(title)
         header.addWidget(subtitle)
@@ -1881,7 +1937,9 @@ class MainWindow(QMainWindow):
         control_row.addWidget(stats_label)
         layout.addLayout(control_row)
 
-        table = self._make_table(["项目", "关注", "风险", "任务", "负责人", "任务周期", "状态", "计划", "实际", "今日日报", "操作提示"])
+        table = self._make_table(["项目", "关注", "风险", "任务", "负责人", "任务周期", "状态", "计划", "实际", "今日日报"])
+        table.setWordWrap(False)
+        table.setTextElideMode(Qt.ElideRight)
         layout.addWidget(table, 1)
         rendered: list[tuple[Project, Task, DailyLog | None, str]] = []
 
@@ -1966,7 +2024,6 @@ class MainWindow(QMainWindow):
                     f"{entry.plannedProgress}%",
                     f"{entry.actualProgress}%",
                     log_text,
-                    "双击进入任务计划；下方可写日报/编辑任务",
                 ]
                 for col, value in enumerate(values):
                     item = QTableWidgetItem(str(value))
@@ -1980,10 +2037,8 @@ class MainWindow(QMainWindow):
                     table.setItem(row, col, item)
                 table.setRowHeight(row, 42)
             table.resizeColumnsToContents()
-            table.setColumnWidth(0, 180)
-            table.setColumnWidth(1, 150)
-            table.setColumnWidth(3, 300)
-            table.setColumnWidth(10, 280)
+            for column, width in {0: 150, 1: 124, 2: 44, 3: 340, 4: 90, 5: 180, 6: 70, 7: 58, 8: 58, 9: 82}.items():
+                table.setColumnWidth(column, width)
 
         def selected_pair() -> tuple[Project | None, Task | None]:
             row = table.currentRow()
@@ -3726,6 +3781,7 @@ class MainWindow(QMainWindow):
         self.refresh()
         if hasattr(self, "context_tabs"):
             self.context_tabs.setCurrentIndex(1)
+            self.detail_toggle.setChecked(True)
 
     def select_task_by_id(self, task_id: str) -> None:
         self.selected_task_id = task_id
@@ -3763,6 +3819,14 @@ class MainWindow(QMainWindow):
     def persist(self) -> None:
         save_workspace(self.workspace)
         self.refresh()
+
+    def refresh_today(self) -> None:
+        self.workspace.selectedDate = today()
+        self.selected_log_id = None
+        self.persist()
+        self.plan.center_on_date(today())
+        QTimer.singleShot(0, lambda: self.plan.center_on_date(today()))
+        self.statusBar().showMessage(f"已刷新至 {today()}", 5000)
 
     def add_project(self) -> None:
         dialog = ProjectDialog(parent=self)
@@ -4028,13 +4092,29 @@ class MainWindow(QMainWindow):
 
 
 def main() -> int:
+    if "--smoke-test" in sys.argv:
+        from .smoke import run
+        return run()
     set_windows_app_id()
     app = QApplication(sys.argv)
     app.setFont(QFont("Microsoft YaHei UI", 10))
     app.setWindowIcon(app_icon())
     app.setStyleSheet(app_stylesheet())
+    mutex = None
+    if sys.platform == "win32":
+        kernel = ctypes.windll.kernel32
+        kernel.CreateMutexW.restype = ctypes.c_void_p
+        mutex = kernel.CreateMutexW(None, False, "imbingo.ProjectManageLocal")
+        if kernel.GetLastError() == 183:
+            show_info(None, "程序已打开", "请使用已打开的 Project Manage Local 窗口。")
+            kernel.CloseHandle(ctypes.c_void_p(mutex))
+            return 0
     window = MainWindow()
     window.show()
-    return app.exec()
+    try:
+        return app.exec()
+    finally:
+        if mutex:
+            kernel.CloseHandle(ctypes.c_void_p(mutex))
 
 

@@ -195,8 +195,8 @@ def test_storage_writes_current_app_version(tmp_path, monkeypatch):
     assert load_workspace().version == APP_VERSION
 
 
-def test_app_version_is_v3_6_1():
-    assert APP_VERSION == "Project_Manage_LocalV3.6.1"
+def test_app_version_is_v3_7():
+    assert APP_VERSION == "Project_Manage_LocalV3.7"
 
 
 def test_application_icon_is_available():
@@ -416,7 +416,8 @@ def test_packaging_scripts_embed_application_icon():
     assert "--icon" in build_exe
     assert "assets\\project_manage.ico" in build_exe
     assert "--icon $IconPath" in build_setup
-    assert "$shortcut.IconLocation" in build_setup
+    installer = (root / "installer.iss").read_text(encoding="utf-8")
+    assert 'IconFilename: "{app}\\ProjectManageLocal.exe"' in installer
 
 
 def test_sidebar_navigation_uses_embedded_pages():
