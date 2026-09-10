@@ -6,7 +6,11 @@ if (!(Test-Path $Python)) { & python (Join-Path $Root "bootstrap.py") --prepare 
 else { & $Python (Join-Path $Root "bootstrap.py") --prepare }
 if ($LASTEXITCODE -ne 0) { throw "Dependency preparation failed." }
 Push-Location $Root
+$BuildPath = $env:PATH
 try {
+    # Do not collect unrelated DLLs from PDF/image tools on the host PATH.
+    $PythonRoot = & $Python -c "import sys; print(sys.base_prefix)"
+    $env:PATH = "$env:WINDIR\System32;$env:WINDIR;$PythonRoot;$PythonRoot\DLLs"
     $Version = & $Python -c "from src.models import APP_VERSION; print(APP_VERSION)"
     $Number = $Version.Replace("Project_Manage_LocalV", "")
     $IconPath = Join-Path $Root "assets\project_manage.ico"
@@ -27,4 +31,7 @@ try {
     if ($LASTEXITCODE -ne 0) { throw "Setup compilation failed." }
     $Setup = Join-Path $Root "dist\${Version}_Setup.exe"
     Get-FileHash -Algorithm SHA256 $Setup | Format-List
-} finally { Pop-Location }
+} finally {
+    $env:PATH = $BuildPath
+    Pop-Location
+}
