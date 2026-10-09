@@ -9,7 +9,7 @@ from datetime import date
 from pathlib import Path
 
 from PySide6.QtCore import QDate, QEvent, QPoint, QPointF, QRectF, QSize, Qt, QTimer
-from PySide6.QtGui import QAction, QColor, QCursor, QFont, QIcon, QPainter, QPen, QPixmap
+from PySide6.QtGui import QAction, QColor, QFont, QIcon, QPainter, QPen, QPixmap
 from PySide6.QtWidgets import (
     QAbstractItemView,
     QAbstractScrollArea,
@@ -1534,7 +1534,10 @@ class MainWindow(QMainWindow):
         if sys.platform == "win32" and not self.isMaximized():
             msg = wintypes.MSG.from_address(int(message))
             if msg.message == 0x0084:  # WM_NCHITTEST
-                point = self.mapFromGlobal(QCursor.pos())
+                packed = int(msg.lParam)
+                screen_x = ctypes.c_short(packed & 0xFFFF).value
+                screen_y = ctypes.c_short((packed >> 16) & 0xFFFF).value
+                point = self.mapFromGlobal(QPoint(screen_x, screen_y))
                 margin = 8
                 left = point.x() <= margin
                 right = point.x() >= self.width() - margin
