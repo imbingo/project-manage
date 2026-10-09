@@ -121,3 +121,31 @@ def test_bootstrap_prepares_only_when_needed(tmp_path, monkeypatch):
     calls.clear()
     bootstrap.prepare()
     assert not any("pip" in args for args in calls)
+
+
+def test_task_delete_requires_explicit_selection_and_removes_related_records(monkeypatch):
+    child = Task(id="child", parentId="parent", title="Child")
+    parent = Task(id="parent", title="Parent")
+    other = Task(id="other", title="Other")
+    project = Project(
+        id="p",
+        tasks=[parent, child, other],
+        dailyLogs=[DailyLog(id="parent-log", taskId="parent"), DailyLog(id="child-log", taskId="child"), DailyLog(id="other-log", taskId="other")],
+    )
+    workspace = Workspace(projects=[project], selectedProjectId="p")
+    window = window_for_workspace(monkeypatch, workspace)
+
+    assert window.selected_task_id is None
+    assert not window.plan_delete_task_button.isEnabled()
+    assert not window.detail_delete_task_button.isEnabled()
+
+    window.select_task_by_id("parent")
+    assert window.plan_delete_task_button.isEnabled()
+    monkeypatch.setattr(ui, "confirm", lambda *_args, **_kwargs: True)
+    window.plan_delete_task_button.click()
+
+    assert [task.id for task in project.tasks] == ["other"]
+    assert [log.id for log in project.dailyLogs] == ["other-log"]
+    assert window.selected_task_id is None
+    assert not window.plan_delete_task_button.isEnabled()
+    window.close()

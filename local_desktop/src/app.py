@@ -112,6 +112,7 @@ QPushButton#alt { background: #eaf1f9; color: #2f6db0; border-color: #d2e2f3; fo
 QPushButton#alt:hover { background: #dceaf7; color: #2f6db0; }
 QPushButton#danger { background: #ffffff; border-color: #ecc9c6; color: #b4453a; font-weight: 900; }
 QPushButton#danger:hover { background: #fbf0ef; color: #b4453a; }
+QPushButton#danger:disabled { background: #f5f6f7; border-color: #e3e7eb; color: #aab1b8; }
 QPushButton#winBtn {
   background: transparent; border: none; border-radius: 6px; color: #5b6672;
   font-size: 14px; padding: 0;
@@ -1684,6 +1685,13 @@ class MainWindow(QMainWindow):
         self.plan_filter_label = QLabel("全部任务")
         self.plan_filter_label.setStyleSheet("background:#f3f4f6;border:1px solid #e5e7eb;border-radius:12px;padding:7px 12px;font-weight:800;color:#334155;")
         header.addWidget(self.plan_filter_label)
+        self.plan_edit_task_button = QPushButton("编辑选中任务")
+        self.plan_edit_task_button.clicked.connect(self.edit_task)
+        self.plan_delete_task_button = QPushButton("删除选中任务")
+        self.plan_delete_task_button.setObjectName("danger")
+        self.plan_delete_task_button.clicked.connect(self.delete_task)
+        header.addWidget(self.plan_edit_task_button)
+        header.addWidget(self.plan_delete_task_button)
         box.addLayout(header)
         self.plan = TaskPlanWidget()
         self.plan.on_task_selected = self.select_task_by_id
@@ -1774,9 +1782,16 @@ class MainWindow(QMainWindow):
         edit = QPushButton("编辑任务")
         edit.setMinimumWidth(92)
         edit.clicked.connect(self.edit_task)
+        delete = QPushButton("删除任务")
+        delete.setObjectName("danger")
+        delete.setMinimumWidth(92)
+        delete.clicked.connect(self.delete_task)
         head.addWidget(title)
         head.addStretch()
         head.addWidget(edit)
+        head.addWidget(delete)
+        self.detail_edit_task_button = edit
+        self.detail_delete_task_button = delete
         box.addLayout(head)
         self.detail_title = QLabel("未选择任务")
         self.detail_title.setWordWrap(True)
@@ -3751,9 +3766,7 @@ class MainWindow(QMainWindow):
 
     def _render_detail(self, project: Project) -> None:
         task = next((item for item in project.tasks if item.id == self.selected_task_id), None)
-        if not task and project.tasks:
-            task = project.tasks[0]
-            self.selected_task_id = task.id
+        self._set_task_action_enabled(task is not None)
         if not task:
             self.detail_title.setText("未选择任务")
             self.detail_meta.setText("当前项目暂无任务")
@@ -3768,6 +3781,12 @@ class MainWindow(QMainWindow):
         gap = entry.plannedProgress - entry.actualProgress
         self.detail_gap.setText(f"计划 {entry.plannedProgress}% / 实际 {entry.actualProgress}%   ·   落后 {gap}%" if gap > 0 else f"计划 {entry.plannedProgress}% / 实际 {entry.actualProgress}%")
         self.detail_note.setText(task.note or "暂无备注。")
+
+    def _set_task_action_enabled(self, enabled: bool) -> None:
+        for name in ["plan_edit_task_button", "plan_delete_task_button", "detail_edit_task_button", "detail_delete_task_button"]:
+            button = getattr(self, name, None)
+            if button is not None:
+                button.setEnabled(enabled)
 
     def _select_project(self) -> None:
         self.workspace.selectedProjectId = self.project_select.currentData()
@@ -3894,11 +3913,29 @@ class MainWindow(QMainWindow):
         if not project or not task:
             show_info(self, "请选择任务", "请先在任务计划视图中选中一行。")
             return
-        if not confirm(self, "确认删除", f"删除任务「{task.title}」会同时删除它的子任务和相关日报，是否继续？", "删除任务", True):
+        child_ids = {task.id}
+        changed = True
+        while changed:
+            changed = False
+            for item in project.tasks:
+                if item.parentId in child_ids and item.id not in child_ids:
+                    child_ids.add(item.id)
+                    changed = True
+        child_count = len(child_ids) - 1
+        log_count = sum(1 for log in project.dailyLogs if log.taskId in child_ids)
+        detail = []
+        if child_count:
+            detail.append(f"{child_count} 个子任务")
+        if log_count:
+            detail.append(f"{log_count} 条相关日报")
+        impact = "，并同时删除" + "、".join(detail) if detail else ""
+        if not confirm(self, "确认删除任务", f"确定删除任务「{task.title}」吗？{impact}\n\n删除前会自动保存工作区备份。", "删除任务", True):
             return
         delete_task_from_project(project, task.id)
         self.selected_task_id = None
+        self.selected_log_id = None
         self.persist()
+        self.statusBar().showMessage(f"已删除任务：{task.title}", 5000)
 
     def add_daily(self) -> None:
         project = self.current_project()
