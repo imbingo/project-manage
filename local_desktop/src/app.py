@@ -1309,6 +1309,57 @@ class TaskWorkspace(QWidget):
         return self.minimumSizeHint().height()
 
 
+class ResizeHandle(QWidget):
+    def __init__(self, window: QMainWindow, edges, cursor: Qt.CursorShape) -> None:
+        super().__init__(window)
+        self.window = window
+        self.edges = edges
+        self.setCursor(cursor)
+        self.setStyleSheet("background:transparent;")
+        self._manual_resize = False
+        self._start_global = QPoint()
+        self._start_geometry = None
+
+    def mousePressEvent(self, event) -> None:
+        if event.button() != Qt.LeftButton or self.window.isMaximized():
+            return
+        handle = self.window.windowHandle()
+        if handle is not None and handle.startSystemResize(self.edges):
+            event.accept()
+            return
+        self._manual_resize = True
+        self._start_global = event.globalPosition().toPoint()
+        self._start_geometry = self.window.geometry()
+        self.grabMouse()
+        event.accept()
+
+    def mouseMoveEvent(self, event) -> None:
+        if not self._manual_resize or self._start_geometry is None:
+            return
+        delta = event.globalPosition().toPoint() - self._start_global
+        rect = QRectF(self._start_geometry)
+        minimum_width = self.window.minimumWidth()
+        minimum_height = self.window.minimumHeight()
+        if self.edges & Qt.LeftEdge:
+            left = min(rect.right() - minimum_width, rect.left() + delta.x())
+            rect.setLeft(left)
+        if self.edges & Qt.RightEdge:
+            rect.setRight(max(rect.left() + minimum_width, rect.right() + delta.x()))
+        if self.edges & Qt.TopEdge:
+            top = min(rect.bottom() - minimum_height, rect.top() + delta.y())
+            rect.setTop(top)
+        if self.edges & Qt.BottomEdge:
+            rect.setBottom(max(rect.top() + minimum_height, rect.bottom() + delta.y()))
+        self.window.setGeometry(rect.toRect())
+        event.accept()
+
+    def mouseReleaseEvent(self, event) -> None:
+        if self._manual_resize:
+            self._manual_resize = False
+            self.releaseMouse()
+            event.accept()
+
+
 class MainWindow(QMainWindow):
     def __init__(self) -> None:
         super().__init__()
@@ -1322,6 +1373,7 @@ class MainWindow(QMainWindow):
         self.resize(1680, 980)
         self.setMinimumSize(860, 600)
         self._build_ui()
+        self._build_resize_handles()
         self.refresh()
         QTimer.singleShot(0, lambda: self.plan.center_on_date(today()))
 
@@ -1365,6 +1417,50 @@ class MainWindow(QMainWindow):
         self.setWindowFlag(Qt.WindowType.FramelessWindowHint, True)
         self.statusBar().setSizeGripEnabled(True)
         self.sidebar.set_active("任务计划")
+
+    def _build_resize_handles(self) -> None:
+        specs = [
+            (Qt.LeftEdge, Qt.SizeHorCursor),
+            (Qt.RightEdge, Qt.SizeHorCursor),
+            (Qt.TopEdge, Qt.SizeVerCursor),
+            (Qt.BottomEdge, Qt.SizeVerCursor),
+            (Qt.LeftEdge | Qt.TopEdge, Qt.SizeFDiagCursor),
+            (Qt.RightEdge | Qt.TopEdge, Qt.SizeBDiagCursor),
+            (Qt.LeftEdge | Qt.BottomEdge, Qt.SizeBDiagCursor),
+            (Qt.RightEdge | Qt.BottomEdge, Qt.SizeFDiagCursor),
+        ]
+        self._resize_handles = [ResizeHandle(self, edges, cursor) for edges, cursor in specs]
+        self._layout_resize_handles()
+
+    def _layout_resize_handles(self) -> None:
+        if not hasattr(self, "_resize_handles"):
+            return
+        width, height = self.width(), self.height()
+        edge, corner = 8, 16
+        geometries = [
+            (0, corner, edge, max(0, height - corner * 2)),
+            (width - edge, corner, edge, max(0, height - corner * 2)),
+            (corner, 0, max(0, width - corner * 2), edge),
+            (corner, height - edge, max(0, width - corner * 2), edge),
+            (0, 0, corner, corner),
+            (width - corner, 0, corner, corner),
+            (0, height - corner, corner, corner),
+            (width - corner, height - corner, corner, corner),
+        ]
+        visible = not self.isMaximized()
+        for handle, geometry in zip(self._resize_handles, geometries):
+            handle.setGeometry(*geometry)
+            handle.setVisible(visible)
+            handle.raise_()
+
+    def resizeEvent(self, event) -> None:
+        super().resizeEvent(event)
+        self._layout_resize_handles()
+
+    def changeEvent(self, event) -> None:
+        super().changeEvent(event)
+        if event.type() == QEvent.WindowStateChange:
+            QTimer.singleShot(0, self._layout_resize_handles)
 
     def _build_appbar(self) -> QWidget:
         appbar = QWidget()

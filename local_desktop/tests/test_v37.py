@@ -191,6 +191,13 @@ def test_window_supports_compact_size_and_clean_title_actions(monkeypatch):
     assert not window.refresh_today_button.icon().isNull()
     assert not window.btn_win_max.icon().isNull()
     window.resize(900, 640)
+    window._layout_resize_handles()
     assert window.width() == 900
     assert window.height() == 640
+    assert len(window._resize_handles) == 8
+    assert all(not handle.isHidden() for handle in window._resize_handles)
+    right_handle = window._resize_handles[1]
+    bottom_right_handle = window._resize_handles[7]
+    assert right_handle.geometry().right() == window.width() - 1
+    assert bottom_right_handle.geometry().bottomRight() == window.rect().bottomRight()
     window.close()
