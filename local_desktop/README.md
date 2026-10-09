@@ -1,4 +1,11 @@
-# Project_Manage_LocalV3.8
+# Project_Manage_LocalV3.8.1
+
+## V3.8.1 界面层级优化
+
+- 顶栏产品名统一为 `Project Manage`，版本号缩短为轻量标记。
+- 移除侧栏重复的产品名与 `Local Workspace`，侧栏直接从导航开始。
+- 移除内容页重复的 `PROJECT DESK` 眉题和顶栏当前页面名称。
+- 任务计划页将重复版本标题改为“当前项目”，让项目名称成为视觉重点。
 
 ## V3.8 更新重点
 

@@ -99,7 +99,6 @@ QWidget { font-family: "Microsoft YaHei UI", "Microsoft YaHei", "Segoe UI", Aria
   color: #2f6db0; background: #eaf1f9; border: 1px solid #d6e5f4;
   border-radius: 9px; padding: 2px 8px; font-size: 11px; font-weight: 900;
 }
-#appPageLabel { color: #6b7682; font-size: 12px; font-weight: 800; }
 #bodyRoot { background: #eceff3; }
 QPushButton, QToolButton {
   border: 1px solid #dde2e7; border-radius: 7px; padding: 7px 12px;
@@ -848,27 +847,14 @@ class Sidebar(QFrame):
         self.active_name = "总览"
         self.buttons: dict[str, QPushButton] = {}
         self.setObjectName("sidebar")
-        self.setFixedWidth(230)
+        self.setFixedWidth(216)
         layout = QVBoxLayout(self)
-        layout.setContentsMargins(14, 18, 14, 18)
+        layout.setContentsMargins(14, 12, 14, 18)
         layout.setSpacing(8)
 
-        logo_row = QHBoxLayout()
-        title_box = QVBoxLayout()
-        product = QLabel("Project Desk")
-        product.setStyleSheet("color:#1f2933;font-size:18px;font-weight:900;")
-        sub = QLabel("Local Workspace")
-        sub.setStyleSheet("color:#8a949e;font-size:11px;font-weight:800;")
-        title_box.addWidget(product)
-        title_box.addWidget(sub)
-        logo = QLabel()
-        logo.setObjectName("brandDot")
-        logo.setFixedSize(10, 10)
-        logo_row.addLayout(title_box)
-        logo_row.addStretch()
-        logo_row.addWidget(logo)
-        layout.addLayout(logo_row)
-        layout.addSpacing(18)
+        nav_label = QLabel("导航")
+        nav_label.setStyleSheet("color:#8a949e;font-size:11px;font-weight:900;padding:4px 10px 6px 10px;")
+        layout.addWidget(nav_label)
 
         for name in ["总览", "任务计划", "项目看板", "待归档任务", "项目档案", "任务表格", "日报记录", "风险看板", "数据中心"]:
             button = QPushButton(self._nav_label(name))
@@ -1387,17 +1373,13 @@ class MainWindow(QMainWindow):
         dot = QLabel()
         dot.setObjectName("brandDot")
         dot.setFixedSize(10, 10)
-        title = QLabel("Project Desk")
+        title = QLabel("Project Manage")
         title.setObjectName("appTitle")
-        version = QLabel(APP_VERSION)
+        version = QLabel(APP_VERSION.replace("Project_Manage_Local", ""))
         version.setObjectName("verPill")
-        self.appbar_page_label = QLabel("任务计划")
-        self.appbar_page_label.setObjectName("appPageLabel")
         layout.addWidget(dot)
         layout.addWidget(title)
         layout.addWidget(version)
-        layout.addSpacing(8)
-        layout.addWidget(self.appbar_page_label)
         layout.addStretch()
         self.refresh_today_button = QPushButton("刷新到今天")
         self.refresh_today_button.setIcon(self.style().standardIcon(QStyle.SP_BrowserReload))
@@ -1474,8 +1456,8 @@ class MainWindow(QMainWindow):
         top_layout = QHBoxLayout(top)
         top_layout.setContentsMargins(22, 14, 22, 14)
         title_box = QVBoxLayout()
-        eyebrow = QLabel(APP_VERSION)
-        eyebrow.setStyleSheet("color:#2563eb;font-weight:900;font-size:12px;")
+        eyebrow = QLabel("当前项目")
+        eyebrow.setStyleSheet("color:#64748b;font-weight:900;font-size:12px;")
         self.title = QLabel()
         self.title.setStyleSheet("font-size:26px;font-weight:900;")
         self.summary = QLabel()
@@ -1853,14 +1835,11 @@ class MainWindow(QMainWindow):
         layout = QVBoxLayout(panel)
         layout.setContentsMargins(18, 16, 18, 16)
         layout.setSpacing(12)
-        caption = QLabel("PROJECT DESK")
-        caption.setObjectName("sectionCaption")
         heading = QLabel(title)
         heading.setObjectName("pageTitle")
         body = QLabel(desc)
         body.setObjectName("pageDesc")
         body.setWordWrap(True)
-        layout.addWidget(caption)
         layout.addWidget(heading)
         layout.addWidget(body)
         outer.addWidget(panel, 1)
@@ -1909,7 +1888,6 @@ class MainWindow(QMainWindow):
             self.page_widgets[name] = page
             self.page_stack.addWidget(page)
         self.active_page_name = name
-        self.appbar_page_label.setText(name)
         self.sidebar.set_active(name)
         self.page_stack.setCurrentWidget(self.page_widgets[name])
 
@@ -1936,7 +1914,6 @@ class MainWindow(QMainWindow):
     def navigate_to(self, name: str) -> None:
         if name == "任务计划":
             self.active_page_name = name
-            self.appbar_page_label.setText(name)
             self.sidebar.set_active(name)
             self.page_stack.setCurrentWidget(self.page_widgets["任务计划"])
             self.plan_filter_label.setText("任务计划")
