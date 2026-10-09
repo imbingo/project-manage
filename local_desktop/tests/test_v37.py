@@ -8,7 +8,7 @@ import src.app as ui
 from src.import_export import _next_week_tasks, export_weekly_report_excel, export_project_briefing_ppt
 from src.metrics import days_between
 from src.models import DailyLog, ProgressEntry, Project, Task, Workspace
-from src.operations import save_daily_log
+from src.operations import latest_entry, save_daily_log
 from test_regressions import window_for_workspace
 
 
@@ -148,4 +148,34 @@ def test_task_delete_requires_explicit_selection_and_removes_related_records(mon
     assert [log.id for log in project.dailyLogs] == ["other-log"]
     assert window.selected_task_id is None
     assert not window.plan_delete_task_button.isEnabled()
+    window.close()
+
+
+def test_task_context_actions_copy_and_update_status(monkeypatch):
+    project = Project(id="p", tasks=[Task(id="source", title="Source", responsible="Owner", risk="H", startDate="2026-06-01", duration=3, progressEntries=[ProgressEntry("2026-06-02", 60, 30)])])
+    workspace = Workspace(selectedProjectId="p", selectedDate="2026-06-03", projects=[project])
+    monkeypatch.setattr(ui, "load_workspace", lambda: workspace)
+    monkeypatch.setattr(ui, "save_workspace", lambda _workspace: None)
+    window = ui.MainWindow()
+    source = project.tasks[0]
+
+    window._copy_task(project, source)
+    copied = project.tasks[-1]
+    assert copied.title == "Source - 副本"
+    assert copied.status == "Open"
+    assert copied.responsible == "Owner"
+    assert latest_entry(copied).actualProgress == 0
+
+    window._set_task_status(project, source, "Closed")
+    assert source.status == "Closed"
+    assert source.completedDate == "2026-06-03"
+    assert latest_entry(source).actualProgress == 100
+
+
+def test_task_plan_exposes_context_menu_callback(monkeypatch):
+    project = Project(id="p", tasks=[Task(id="t", title="Task")])
+    monkeypatch.setattr(ui, "load_workspace", lambda: Workspace(selectedProjectId="p", projects=[project]))
+    monkeypatch.setattr(ui, "save_workspace", lambda _workspace: None)
+    window = ui.MainWindow()
+    assert window.plan.on_task_context_menu == window.show_current_task_context_menu
     window.close()

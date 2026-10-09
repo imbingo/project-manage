@@ -5,7 +5,7 @@ from datetime import date
 from uuid import uuid4
 
 
-APP_VERSION = "Project_Manage_LocalV3.7.1"
+APP_VERSION = "Project_Manage_LocalV3.8"
 
 
 def new_id() -> str:

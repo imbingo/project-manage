@@ -65,6 +65,7 @@ from .operations import (
     latest_entry,
     merge_workspace,
     save_daily_log,
+    upsert_progress,
     update_project,
     update_task,
     add_archive,
@@ -954,6 +955,7 @@ class TaskPlanWidget(QAbstractScrollArea):
         self.selected_task_id: str | None = None
         self.on_task_selected = None
         self.on_task_edit = None
+        self.on_task_context_menu = None
         self.on_date_selected = None
         self.min_left_width = 520
         self.max_left_width = 900
@@ -1269,6 +1271,17 @@ class TaskPlanWidget(QAbstractScrollArea):
         row = self._hit_row(event.pos())
         if row is not None and self.on_task_edit:
             self.on_task_edit(self.rows[row][0].id)
+
+    def contextMenuEvent(self, event) -> None:
+        row = self._hit_row(event.pos())
+        if row is None or not self.on_task_context_menu:
+            return
+        task = self.rows[row][0]
+        self.selected_task_id = task.id
+        if self.on_task_selected:
+            self.on_task_selected(task.id)
+        self.on_task_context_menu(task.id, event.globalPos())
+        event.accept()
 
     def mouseMoveEvent(self, event) -> None:
         if self._dragging_divider:
@@ -1696,6 +1709,7 @@ class MainWindow(QMainWindow):
         self.plan = TaskPlanWidget()
         self.plan.on_task_selected = self.select_task_by_id
         self.plan.on_task_edit = self.edit_task_by_id
+        self.plan.on_task_context_menu = self.show_current_task_context_menu
         self.plan.on_date_selected = self.select_date
         box.addWidget(self.plan, 1)
         return frame
@@ -1749,6 +1763,7 @@ class MainWindow(QMainWindow):
 
     def _build_log_table(self) -> QTableWidget:
         self.log_table = QTableWidget()
+        self.log_table.setContextMenuPolicy(Qt.CustomContextMenu)
         self.log_table.setAlternatingRowColors(True)
         self.log_table.setSelectionBehavior(QTableWidget.SelectRows)
         self.log_table.setSelectionMode(QAbstractItemView.SingleSelection)
@@ -1765,6 +1780,7 @@ class MainWindow(QMainWindow):
         self.log_table.setColumnWidth(4, 78)
         self.log_table.setColumnHidden(6, True)
         self.log_table.itemDoubleClicked.connect(lambda _item: self.edit_daily())
+        self.log_table.customContextMenuRequested.connect(self._show_main_log_context_menu)
         return self.log_table
 
     def _build_detail_panel(self) -> QFrame:
@@ -1953,6 +1969,7 @@ class MainWindow(QMainWindow):
         layout.addLayout(control_row)
 
         table = self._make_table(["项目", "关注", "风险", "任务", "负责人", "任务周期", "状态", "计划", "实际", "今日日报"])
+        table.setContextMenuPolicy(Qt.CustomContextMenu)
         table.setWordWrap(False)
         table.setTextElideMode(Qt.ElideRight)
         layout.addWidget(table, 1)
@@ -2087,11 +2104,20 @@ class MainWindow(QMainWindow):
             self._switch_to_task_plan(project.id, task.id)
             self.edit_task()
 
+        def show_task_menu(pos: QPoint) -> None:
+            item = table.itemAt(pos)
+            if item:
+                table.selectRow(item.row())
+            project, task = selected_pair()
+            if project and task:
+                self._show_task_context_menu(table, table.viewport().mapToGlobal(pos), project, task)
+
         prev_btn.clicked.connect(lambda _checked=False: date_input.setDate(date_input.date().addDays(-1)))
         today_btn.clicked.connect(lambda _checked=False: date_input.setDate(QDate.currentDate()))
         next_btn.clicked.connect(lambda _checked=False: date_input.setDate(date_input.date().addDays(1)))
         date_input.dateChanged.connect(lambda _date: render())
         table.itemDoubleClicked.connect(lambda _item: enter_project())
+        table.customContextMenuRequested.connect(show_task_menu)
 
         actions = QHBoxLayout()
         for label, handler, obj in [("进入项目任务计划", enter_project, "primary"), ("写日报", write_daily, "alt"), ("编辑任务", edit_selected_task, "")]:
@@ -2111,6 +2137,7 @@ class MainWindow(QMainWindow):
             "集中查看所有项目的 deadline、计划/实际进度、逾期任务、任务完成情况和档案数量。双击项目即可切换到任务计划。",
         )
         table = self._make_table(["项目", "Deadline", "剩余/逾期", "计划", "实际", "任务数", "已关闭", "逾期", "档案", "一句话总结"])
+        table.setContextMenuPolicy(Qt.CustomContextMenu)
         rows = []
         ids = []
         for project in sorted_projects(self.workspace.projects):
@@ -2142,6 +2169,39 @@ class MainWindow(QMainWindow):
                 self._switch_to_task_plan(project_id)
 
         table.itemDoubleClicked.connect(lambda _item: switch_project())
+
+        def show_project_menu(pos: QPoint) -> None:
+            item = table.itemAt(pos)
+            if not item:
+                return
+            table.selectRow(item.row())
+            project_id = table.item(item.row(), 0).data(Qt.UserRole)
+            project = next((value for value in self.workspace.projects if value.id == project_id), None)
+            if not project:
+                return
+            menu = QMenu(table)
+            switch_action = menu.addAction("切换到项目")
+            edit_action = menu.addAction("编辑项目")
+            weekly_action = menu.addAction("导出本周周报")
+            ppt_action = menu.addAction("导出汇报 PPT")
+            menu.addSeparator()
+            delete_action = menu.addAction("删除项目")
+            chosen = menu.exec(table.viewport().mapToGlobal(pos))
+            if chosen is None:
+                return
+            self.workspace.selectedProjectId = project.id
+            if chosen == switch_action:
+                self._switch_to_task_plan(project.id)
+            elif chosen == edit_action:
+                self.edit_project()
+            elif chosen == weekly_action:
+                self.export_weekly_report()
+            elif chosen == ppt_action:
+                self.export_briefing_ppt()
+            elif chosen == delete_action:
+                self.delete_project()
+
+        table.customContextMenuRequested.connect(show_project_menu)
         row = QHBoxLayout()
         button = QPushButton("切换到项目")
         button.setObjectName("primary")
@@ -2182,6 +2242,7 @@ class MainWindow(QMainWindow):
         layout.addLayout(filter_row)
 
         table = self._make_table(["项目", "风险", "任务", "负责人", "开始", "工期", "结束", "状态", "计划", "实际", "完成日", "备注"])
+        table.setContextMenuPolicy(Qt.CustomContextMenu)
         table.horizontalHeader().setSectionResizeMode(2, QHeaderView.Stretch)
         table.horizontalHeader().setSectionResizeMode(11, QHeaderView.Stretch)
         layout.addWidget(table, 1)
@@ -2283,12 +2344,21 @@ class MainWindow(QMainWindow):
             if project and task:
                 self._switch_to_task_plan(project.id, task.id)
 
+        def show_task_menu(pos: QPoint) -> None:
+            item = table.itemAt(pos)
+            if item:
+                table.selectRow(item.row())
+            project, task = sync_selection()
+            if project and task:
+                self._show_task_context_menu(table, table.viewport().mapToGlobal(pos), project, task)
+
         search_input.textChanged.connect(lambda _text: render())
         project_filter.currentIndexChanged.connect(lambda _index: render())
         status_filter.currentIndexChanged.connect(lambda _index: render())
         risk_filter.currentIndexChanged.connect(lambda _index: render())
         table.itemSelectionChanged.connect(lambda: sync_selection())
         table.itemDoubleClicked.connect(lambda _item: edit_current())
+        table.customContextMenuRequested.connect(show_task_menu)
         actions = QHBoxLayout()
         for label, handler, obj in [("新增当前项目任务", self.add_task, "primary"), ("编辑任务", edit_current, ""), ("删除任务", delete_current, "danger"), ("进入任务计划", enter_plan, "alt")]:
             button = QPushButton(label)
@@ -2632,6 +2702,7 @@ class MainWindow(QMainWindow):
         layout.addLayout(filter_row)
 
         table = self._make_table(["项目", "日期", "负责人", "任务", "计划完成", "实际完成", "计划", "实际", "结果", "延期原因"])
+        table.setContextMenuPolicy(Qt.CustomContextMenu)
         layout.addWidget(table, 1)
         rendered: list[tuple[Project, DailyLog]] = []
 
@@ -2708,11 +2779,20 @@ class MainWindow(QMainWindow):
             select_current_log()
             self.delete_daily()
 
+        def show_log_menu(pos: QPoint) -> None:
+            item = table.itemAt(pos)
+            if item:
+                table.selectRow(item.row())
+            project, log = selected_log_pair()
+            if project and log:
+                self._show_daily_context_menu(table, table.viewport().mapToGlobal(pos), project, log)
+
         search_input.textChanged.connect(lambda _text: render())
         project_filter.currentIndexChanged.connect(lambda _index: render())
         result_filter.currentIndexChanged.connect(lambda _index: render())
         table.itemSelectionChanged.connect(select_current_log)
         table.itemDoubleClicked.connect(lambda _item: edit_current())
+        table.customContextMenuRequested.connect(show_log_menu)
         actions = QHBoxLayout()
         for label, handler, obj in [("新增当前项目日报", self.add_daily, "primary"), ("编辑日报", edit_current, ""), ("删除日报", delete_current, "danger")]:
             button = QPushButton(label)
@@ -2729,6 +2809,7 @@ class MainWindow(QMainWindow):
         page, layout = self._page_shell("风险看板", "聚合当前项目的高风险、逾期未关闭和进度落后任务。")
         project = self.current_project()
         table = self._make_table(["关注原因", "风险", "任务", "负责人", "状态", "结束", "进度", "备注"])
+        table.setContextMenuPolicy(Qt.CustomContextMenu)
         rows = []
         ids = []
         if project:
@@ -2761,6 +2842,18 @@ class MainWindow(QMainWindow):
                 self.edit_task()
 
         table.itemDoubleClicked.connect(lambda _item: edit_current())
+
+        def show_task_menu(pos: QPoint) -> None:
+            item = table.itemAt(pos)
+            if not item or not project:
+                return
+            table.selectRow(item.row())
+            task_id = table.item(item.row(), 0).data(Qt.UserRole)
+            task = next((value for value in project.tasks if value.id == task_id), None)
+            if task:
+                self._show_task_context_menu(table, table.viewport().mapToGlobal(pos), project, task)
+
+        table.customContextMenuRequested.connect(show_task_menu)
         actions = QHBoxLayout()
         button = QPushButton("编辑选中任务")
         button.clicked.connect(edit_current)
@@ -3816,6 +3909,109 @@ class MainWindow(QMainWindow):
         self.select_task_by_id(task_id)
         self.edit_task()
 
+    def _activate_task(self, project: Project, task: Task) -> None:
+        self.workspace.selectedProjectId = project.id
+        self.selected_task_id = task.id
+
+    def show_current_task_context_menu(self, task_id: str, global_pos: QPoint) -> None:
+        project = self.current_project()
+        task = next((item for item in project.tasks if item.id == task_id), None) if project else None
+        if project and task:
+            self._show_task_context_menu(self.plan, global_pos, project, task)
+
+    def _show_task_context_menu(self, parent: QWidget, global_pos: QPoint, project: Project, task: Task) -> None:
+        self._activate_task(project, task)
+        menu = QMenu(parent)
+        edit_action = menu.addAction("编辑任务")
+        daily_action = menu.addAction("写日报")
+        menu.addSeparator()
+        status_menu = menu.addMenu("更新状态")
+        open_action = status_menu.addAction("标记为未开始")
+        ongoing_action = status_menu.addAction("标记为进行中")
+        closed_action = status_menu.addAction("标记为已完成")
+        menu.addSeparator()
+        child_action = menu.addAction("新增子任务")
+        copy_action = menu.addAction("复制任务")
+        locate_action = menu.addAction("定位到甘特图")
+        menu.addSeparator()
+        delete_action = menu.addAction("删除任务")
+        delete_action.setIcon(self.style().standardIcon(QStyle.SP_TrashIcon))
+
+        chosen = menu.exec(global_pos)
+        if chosen == edit_action:
+            self.edit_task()
+        elif chosen == daily_action:
+            self.add_daily()
+        elif chosen == open_action:
+            self._set_task_status(project, task, "Open")
+        elif chosen == ongoing_action:
+            self._set_task_status(project, task, "Ongoing")
+        elif chosen == closed_action:
+            self._set_task_status(project, task, "Closed")
+        elif chosen == child_action:
+            self._add_child_task(project, task)
+        elif chosen == copy_action:
+            self._copy_task(project, task)
+        elif chosen == locate_action:
+            self._switch_to_task_plan(project.id, task.id)
+            QTimer.singleShot(0, lambda value=task.startDate: self.plan.center_on_date(value))
+        elif chosen == delete_action:
+            self.delete_task()
+
+    def _add_child_task(self, project: Project, parent_task: Task) -> None:
+        self._activate_task(project, parent_task)
+        dialog = TaskDialog(project, selected_date=self.workspace.selectedDate, parent=self)
+        parent_index = dialog.parent_task.findData(parent_task.id)
+        if parent_index >= 0:
+            dialog.parent_task.setCurrentIndex(parent_index)
+        dialog.responsible.setText(parent_task.responsible)
+        dialog.risk.setCurrentText(parent_task.risk)
+        dialog.start.setDate(QDate.fromString(parent_task.startDate, "yyyy-MM-dd"))
+        if dialog.exec() != QDialog.Accepted:
+            return
+        values = dialog.values()
+        task = add_task_to_project(project, self.workspace.selectedDate, values)
+        self._sync_task_archive(project, task, values)
+        self.selected_task_id = task.id
+        self.persist()
+
+    def _copy_task(self, project: Project, source: Task) -> None:
+        entry = latest_entry(source)
+        values = {
+            "parentId": source.parentId,
+            "risk": source.risk,
+            "title": f"{source.title} - 副本",
+            "responsible": source.responsible,
+            "startDate": source.startDate,
+            "duration": source.duration,
+            "status": "Open",
+            "completedDate": "",
+            "note": source.note,
+            "archivePath": "",
+            "archiveType": source.archiveType,
+            "archiveKeywords": source.archiveKeywords,
+            "plannedProgress": entry.plannedProgress,
+            "actualProgress": 0,
+        }
+        copied = add_task_to_project(project, self.workspace.selectedDate, values)
+        self.selected_task_id = copied.id
+        self.persist()
+        self.statusBar().showMessage(f"已复制任务：{source.title}", 5000)
+
+    def _set_task_status(self, project: Project, task: Task, status: str) -> None:
+        entry = latest_entry(task)
+        if status == "Closed":
+            upsert_progress(task, self.workspace.selectedDate, max(entry.plannedProgress, 100), 100)
+            task.completedDate = self.workspace.selectedDate
+        else:
+            if status == "Open" and entry.actualProgress > 0:
+                upsert_progress(task, self.workspace.selectedDate, entry.plannedProgress, 0)
+            task.completedDate = ""
+        task.status = status
+        self.selected_task_id = task.id
+        self.persist()
+        self.statusBar().showMessage(f"任务状态已更新为：{STATUS_LABELS[status]}", 5000)
+
     def selected_task(self) -> Task | None:
         project = self.current_project()
         if not project or not self.selected_task_id:
@@ -3834,6 +4030,54 @@ class MainWindow(QMainWindow):
         item = self.log_table.item(row, 0)
         log_id = item.data(Qt.UserRole) if item else None
         return next((log for log in project.dailyLogs if log.id == log_id), None)
+
+    def _show_main_log_context_menu(self, pos: QPoint) -> None:
+        item = self.log_table.itemAt(pos)
+        if not item:
+            return
+        self.log_table.selectRow(item.row())
+        log = self.selected_log()
+        project = self.current_project()
+        if project and log:
+            self._show_daily_context_menu(self.log_table, self.log_table.viewport().mapToGlobal(pos), project, log)
+
+    def _show_daily_context_menu(self, parent: QWidget, global_pos: QPoint, project: Project, log: DailyLog) -> None:
+        self.workspace.selectedProjectId = project.id
+        self.workspace.selectedDate = log.date
+        self.selected_task_id = log.taskId
+        self.selected_log_id = log.id
+        menu = QMenu(parent)
+        edit_action = menu.addAction("编辑日报")
+        copy_action = menu.addAction("复制为今日日报")
+        task_action = menu.addAction("查看关联任务")
+        menu.addSeparator()
+        delete_action = menu.addAction("删除日报")
+        chosen = menu.exec(global_pos)
+        if chosen == edit_action:
+            self.edit_daily()
+        elif chosen == copy_action:
+            self._copy_log_to_today(project, log)
+        elif chosen == task_action:
+            self._switch_to_task_plan(project.id, log.taskId)
+        elif chosen == delete_action:
+            self.delete_daily()
+
+    def _copy_log_to_today(self, project: Project, source: DailyLog) -> None:
+        draft = DailyLog(
+            date=today(),
+            responsible=source.responsible,
+            taskId=source.taskId,
+            planText=source.planText,
+            actualText="",
+            plannedProgress=source.plannedProgress,
+            actualProgress=source.actualProgress,
+            result="部分完成",
+            delayReason="",
+        )
+        dialog = DailyDialog(project, draft, today(), self)
+        if dialog.exec() != QDialog.Accepted:
+            return
+        self._save_log_values(None, dialog.values())
 
     def persist(self) -> None:
         save_workspace(self.workspace)
