@@ -1,14 +1,13 @@
 ﻿from __future__ import annotations
 
 import ctypes
-from ctypes import wintypes
 import subprocess
 import sys
 import tempfile
 from datetime import date
 from pathlib import Path
 
-from PySide6.QtCore import QDate, QEvent, QPoint, QPointF, QRectF, QSize, Qt, QTimer
+from PySide6.QtCore import QDate, QPoint, QPointF, QRectF, QSize, Qt, QTimer
 from PySide6.QtGui import QAction, QColor, QFont, QIcon, QPainter, QPen, QPixmap
 from PySide6.QtWidgets import (
     QAbstractItemView,
@@ -844,7 +843,7 @@ class InboxTaskDialog(AppDialog):
 
 
 class Sidebar(QFrame):
-    def __init__(self, on_navigate=None) -> None:
+    def __init__(self, on_navigate=None, on_refresh=None) -> None:
         super().__init__()
         self.on_navigate = on_navigate
         self.active_name = "总览"
@@ -855,9 +854,20 @@ class Sidebar(QFrame):
         layout.setContentsMargins(14, 12, 14, 18)
         layout.setSpacing(8)
 
+        nav_row = QHBoxLayout()
         nav_label = QLabel("导航")
         nav_label.setStyleSheet("color:#8a949e;font-size:11px;font-weight:900;padding:4px 10px 6px 10px;")
-        layout.addWidget(nav_label)
+        self.refresh_button = QPushButton()
+        self.refresh_button.setObjectName("titleAction")
+        self.refresh_button.setIcon(self.style().standardIcon(QStyle.SP_BrowserReload))
+        self.refresh_button.setFixedSize(30, 30)
+        self.refresh_button.setToolTip("刷新到今天")
+        if on_refresh:
+            self.refresh_button.clicked.connect(on_refresh)
+        nav_row.addWidget(nav_label)
+        nav_row.addStretch()
+        nav_row.addWidget(self.refresh_button)
+        layout.addLayout(nav_row)
 
         for name in ["总览", "任务计划", "项目看板", "待归档任务", "项目档案", "任务表格", "日报记录", "风险看板", "数据中心"]:
             button = QPushButton(self._nav_label(name))
@@ -1309,57 +1319,6 @@ class TaskWorkspace(QWidget):
         return self.minimumSizeHint().height()
 
 
-class ResizeHandle(QWidget):
-    def __init__(self, window: QMainWindow, edges, cursor: Qt.CursorShape) -> None:
-        super().__init__(window)
-        self.window = window
-        self.edges = edges
-        self.setCursor(cursor)
-        self.setStyleSheet("background:transparent;")
-        self._manual_resize = False
-        self._start_global = QPoint()
-        self._start_geometry = None
-
-    def mousePressEvent(self, event) -> None:
-        if event.button() != Qt.LeftButton or self.window.isMaximized():
-            return
-        handle = self.window.windowHandle()
-        if handle is not None and handle.startSystemResize(self.edges):
-            event.accept()
-            return
-        self._manual_resize = True
-        self._start_global = event.globalPosition().toPoint()
-        self._start_geometry = self.window.geometry()
-        self.grabMouse()
-        event.accept()
-
-    def mouseMoveEvent(self, event) -> None:
-        if not self._manual_resize or self._start_geometry is None:
-            return
-        delta = event.globalPosition().toPoint() - self._start_global
-        rect = QRectF(self._start_geometry)
-        minimum_width = self.window.minimumWidth()
-        minimum_height = self.window.minimumHeight()
-        if self.edges & Qt.LeftEdge:
-            left = min(rect.right() - minimum_width, rect.left() + delta.x())
-            rect.setLeft(left)
-        if self.edges & Qt.RightEdge:
-            rect.setRight(max(rect.left() + minimum_width, rect.right() + delta.x()))
-        if self.edges & Qt.TopEdge:
-            top = min(rect.bottom() - minimum_height, rect.top() + delta.y())
-            rect.setTop(top)
-        if self.edges & Qt.BottomEdge:
-            rect.setBottom(max(rect.top() + minimum_height, rect.bottom() + delta.y()))
-        self.window.setGeometry(rect.toRect())
-        event.accept()
-
-    def mouseReleaseEvent(self, event) -> None:
-        if self._manual_resize:
-            self._manual_resize = False
-            self.releaseMouse()
-            event.accept()
-
-
 class MainWindow(QMainWindow):
     def __init__(self) -> None:
         super().__init__()
@@ -1368,12 +1327,11 @@ class MainWindow(QMainWindow):
         self.selected_task_id: str | None = None
         self.selected_log_id: str | None = None
         self.active_page_name = "任务计划"
-        self.setWindowTitle(APP_VERSION)
+        self.setWindowTitle(f"Project Manage · {APP_VERSION.replace('Project_Manage_Local', '')}")
         self.setWindowIcon(app_icon())
         self.resize(1680, 980)
         self.setMinimumSize(860, 600)
         self._build_ui()
-        self._build_resize_handles()
         self.refresh()
         QTimer.singleShot(0, lambda: self.plan.center_on_date(today()))
 
@@ -1390,19 +1348,14 @@ class MainWindow(QMainWindow):
         root_layout = QVBoxLayout(root)
         root_layout.setContentsMargins(0, 0, 0, 0)
         root_layout.setSpacing(0)
-        appbar = self._build_appbar()
-        self._appbar = appbar
-        appbar.installEventFilter(self)
-        root_layout.addWidget(appbar)
-
         body = QWidget()
         body.setObjectName("bodyRoot")
         self._body = body
-        body.installEventFilter(self)
         body_layout = QHBoxLayout(body)
         body_layout.setContentsMargins(12, 12, 12, 12)
         body_layout.setSpacing(12)
-        self.sidebar = Sidebar(self.navigate_to)
+        self.sidebar = Sidebar(self.navigate_to, self.refresh_today)
+        self.refresh_today_button = self.sidebar.refresh_button
         body_layout.addWidget(self.sidebar)
 
         self.page_stack = QStackedWidget()
@@ -1414,107 +1367,8 @@ class MainWindow(QMainWindow):
         root_layout.addWidget(body, 1)
 
         self.setCentralWidget(root)
-        self.setWindowFlag(Qt.WindowType.FramelessWindowHint, True)
         self.statusBar().setSizeGripEnabled(True)
         self.sidebar.set_active("任务计划")
-
-    def _build_resize_handles(self) -> None:
-        specs = [
-            (Qt.LeftEdge, Qt.SizeHorCursor),
-            (Qt.RightEdge, Qt.SizeHorCursor),
-            (Qt.TopEdge, Qt.SizeVerCursor),
-            (Qt.BottomEdge, Qt.SizeVerCursor),
-            (Qt.LeftEdge | Qt.TopEdge, Qt.SizeFDiagCursor),
-            (Qt.RightEdge | Qt.TopEdge, Qt.SizeBDiagCursor),
-            (Qt.LeftEdge | Qt.BottomEdge, Qt.SizeBDiagCursor),
-            (Qt.RightEdge | Qt.BottomEdge, Qt.SizeFDiagCursor),
-        ]
-        self._resize_handles = [ResizeHandle(self, edges, cursor) for edges, cursor in specs]
-        self._layout_resize_handles()
-
-    def _layout_resize_handles(self) -> None:
-        if not hasattr(self, "_resize_handles"):
-            return
-        width, height = self.width(), self.height()
-        edge, corner = 8, 16
-        geometries = [
-            (0, corner, edge, max(0, height - corner * 2)),
-            (width - edge, corner, edge, max(0, height - corner * 2)),
-            (corner, 0, max(0, width - corner * 2), edge),
-            (corner, height - edge, max(0, width - corner * 2), edge),
-            (0, 0, corner, corner),
-            (width - corner, 0, corner, corner),
-            (0, height - corner, corner, corner),
-            (width - corner, height - corner, corner, corner),
-        ]
-        visible = not self.isMaximized()
-        for handle, geometry in zip(self._resize_handles, geometries):
-            handle.setGeometry(*geometry)
-            handle.setVisible(visible)
-            handle.raise_()
-
-    def resizeEvent(self, event) -> None:
-        super().resizeEvent(event)
-        self._layout_resize_handles()
-
-    def changeEvent(self, event) -> None:
-        super().changeEvent(event)
-        if event.type() == QEvent.WindowStateChange:
-            QTimer.singleShot(0, self._layout_resize_handles)
-
-    def _build_appbar(self) -> QWidget:
-        appbar = QWidget()
-        appbar.setObjectName("appBar")
-        appbar.setFixedHeight(50)
-        layout = QHBoxLayout(appbar)
-        layout.setContentsMargins(16, 0, 14, 0)
-        layout.setSpacing(9)
-        dot = QLabel()
-        dot.setObjectName("brandDot")
-        dot.setFixedSize(10, 10)
-        title = QLabel("Project Manage")
-        title.setObjectName("appTitle")
-        version = QLabel(APP_VERSION.replace("Project_Manage_Local", ""))
-        version.setObjectName("verPill")
-        layout.addWidget(dot)
-        layout.addWidget(title)
-        layout.addWidget(version)
-        layout.addStretch()
-        self.refresh_today_button = QPushButton()
-        self.refresh_today_button.setObjectName("titleAction")
-        self.refresh_today_button.setIcon(self.style().standardIcon(QStyle.SP_BrowserReload))
-        self.refresh_today_button.setFixedSize(36, 32)
-        self.refresh_today_button.setToolTip("更新日期与提醒，并将甘特图定位到今天")
-        self.refresh_today_button.clicked.connect(self.refresh_today)
-        layout.addWidget(self.refresh_today_button)
-        divider = QFrame()
-        divider.setFrameShape(QFrame.VLine)
-        divider.setStyleSheet("color:#e5e9ee;")
-        divider.setFixedHeight(22)
-        layout.addWidget(divider)
-        min_button = QPushButton()
-        max_button = QPushButton()
-        close_button = QPushButton()
-        min_button.setIcon(self.style().standardIcon(QStyle.SP_TitleBarMinButton))
-        max_button.setIcon(self.style().standardIcon(QStyle.SP_TitleBarMaxButton))
-        close_button.setIcon(self.style().standardIcon(QStyle.SP_TitleBarCloseButton))
-        min_button.setToolTip("最小化")
-        max_button.setToolTip("最大化")
-        close_button.setToolTip("关闭")
-        self.btn_win_max = max_button
-        for button in [min_button, max_button]:
-            button.setObjectName("winBtn")
-            button.setFixedSize(38, 32)
-            button.setFocusPolicy(Qt.NoFocus)
-            layout.addWidget(button)
-        close_button.setObjectName("winClose")
-        close_button.setFixedSize(42, 32)
-        close_button.setFocusPolicy(Qt.NoFocus)
-        layout.addWidget(close_button)
-        min_button.clicked.connect(self.showMinimized)
-        max_button.clicked.connect(self._toggle_max_restore)
-        close_button.clicked.connect(self.close)
-        return appbar
 
     def _build_task_plan_page(self) -> QWidget:
         content = TaskWorkspace()
@@ -1615,104 +1469,6 @@ class MainWindow(QMainWindow):
             menu.addAction(action)
         button.setMenu(menu)
         return button
-
-    def _toggle_max_restore(self) -> None:
-        if self.isMaximized():
-            self.showNormal()
-            self.btn_win_max.setIcon(self.style().standardIcon(QStyle.SP_TitleBarMaxButton))
-            self.btn_win_max.setToolTip("最大化")
-        else:
-            self.showMaximized()
-            self.btn_win_max.setIcon(self.style().standardIcon(QStyle.SP_TitleBarNormalButton))
-            self.btn_win_max.setToolTip("还原")
-
-    def nativeEvent(self, event_type, message):
-        if sys.platform == "win32" and not self.isMaximized():
-            msg = wintypes.MSG.from_address(int(message))
-            if msg.message == 0x0084:  # WM_NCHITTEST
-                packed = int(msg.lParam)
-                screen_x = ctypes.c_short(packed & 0xFFFF).value
-                screen_y = ctypes.c_short((packed >> 16) & 0xFFFF).value
-                point = self.mapFromGlobal(QPoint(screen_x, screen_y))
-                margin = 8
-                left = point.x() <= margin
-                right = point.x() >= self.width() - margin
-                top = point.y() <= margin
-                bottom = point.y() >= self.height() - margin
-                hit = None
-                if left and top:
-                    hit = 13  # HTTOPLEFT
-                elif right and top:
-                    hit = 14  # HTTOPRIGHT
-                elif left and bottom:
-                    hit = 16  # HTBOTTOMLEFT
-                elif right and bottom:
-                    hit = 17  # HTBOTTOMRIGHT
-                elif left:
-                    hit = 10  # HTLEFT
-                elif right:
-                    hit = 11  # HTRIGHT
-                elif top:
-                    hit = 12  # HTTOP
-                elif bottom:
-                    hit = 15  # HTBOTTOM
-                if hit is not None:
-                    return True, hit
-        return super().nativeEvent(event_type, message)
-
-    def _resize_edge_at(self, global_pos: QPoint) -> Qt.Edge | None:
-        if self.isMaximized():
-            return None
-        point = self.mapFromGlobal(global_pos)
-        rect = self.rect()
-        margin = 6
-        edges = None
-        if point.x() <= margin:
-            edges = Qt.Edge.LeftEdge
-        elif point.x() >= rect.width() - margin:
-            edges = Qt.Edge.RightEdge
-        if point.y() <= margin:
-            edges = Qt.Edge.TopEdge if edges is None else edges | Qt.Edge.TopEdge
-        elif point.y() >= rect.height() - margin:
-            edges = Qt.Edge.BottomEdge if edges is None else edges | Qt.Edge.BottomEdge
-        return edges
-
-    @staticmethod
-    def _cursor_for_edges(edges) -> Qt.CursorShape:
-        left = bool(edges & Qt.Edge.LeftEdge)
-        right = bool(edges & Qt.Edge.RightEdge)
-        top = bool(edges & Qt.Edge.TopEdge)
-        bottom = bool(edges & Qt.Edge.BottomEdge)
-        if (left and top) or (right and bottom):
-            return Qt.CursorShape.SizeFDiagCursor
-        if (right and top) or (left and bottom):
-            return Qt.CursorShape.SizeBDiagCursor
-        if left or right:
-            return Qt.CursorShape.SizeHorCursor
-        return Qt.CursorShape.SizeVerCursor
-
-    def eventFilter(self, obj, event) -> bool:
-        if obj is getattr(self, "_appbar", None):
-            if event.type() == QEvent.Type.MouseButtonPress and event.button() == Qt.MouseButton.LeftButton:
-                window = self.windowHandle()
-                if window is not None:
-                    window.startSystemMove()
-                    return True
-            if event.type() == QEvent.Type.MouseButtonDblClick:
-                self._toggle_max_restore()
-                return True
-        elif obj is getattr(self, "_body", None):
-            if event.type() == QEvent.Type.MouseMove and not (event.buttons() & Qt.MouseButton.LeftButton):
-                edges = self._resize_edge_at(event.globalPosition().toPoint())
-                obj.setCursor(self._cursor_for_edges(edges) if edges else Qt.CursorShape.ArrowCursor)
-            elif event.type() == QEvent.Type.MouseButtonPress and event.button() == Qt.MouseButton.LeftButton:
-                edges = self._resize_edge_at(event.globalPosition().toPoint())
-                if edges is not None:
-                    window = self.windowHandle()
-                    if window is not None:
-                        window.startSystemResize(edges)
-                        return True
-        return super().eventFilter(obj, event)
 
     def _build_status_cards(self) -> QHBoxLayout:
         row = QHBoxLayout()
