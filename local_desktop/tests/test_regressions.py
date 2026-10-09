@@ -196,7 +196,7 @@ def test_storage_writes_current_app_version(tmp_path, monkeypatch):
 
 
 def test_app_version_is_v3_7_1():
-    assert APP_VERSION == "Project_Manage_LocalV3.8.1"
+    assert APP_VERSION == "Project_Manage_LocalV3.8.2"
 
 
 def test_application_icon_is_available():

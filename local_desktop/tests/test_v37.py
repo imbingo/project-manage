@@ -179,3 +179,18 @@ def test_task_plan_exposes_context_menu_callback(monkeypatch):
     window = ui.MainWindow()
     assert window.plan.on_task_context_menu == window.show_current_task_context_menu
     window.close()
+
+
+def test_window_supports_compact_size_and_clean_title_actions(monkeypatch):
+    monkeypatch.setattr(ui, "load_workspace", lambda: Workspace(projects=[Project(id="p")], selectedProjectId="p"))
+    monkeypatch.setattr(ui, "save_workspace", lambda _workspace: None)
+    window = ui.MainWindow()
+    assert window.minimumWidth() <= 860
+    assert window.minimumHeight() <= 600
+    assert window.refresh_today_button.text() == ""
+    assert not window.refresh_today_button.icon().isNull()
+    assert not window.btn_win_max.icon().isNull()
+    window.resize(900, 640)
+    assert window.width() == 900
+    assert window.height() == 640
+    window.close()

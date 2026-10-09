@@ -1,6 +1,7 @@
 ﻿from __future__ import annotations
 
 import ctypes
+from ctypes import wintypes
 import subprocess
 import sys
 import tempfile
@@ -8,7 +9,7 @@ from datetime import date
 from pathlib import Path
 
 from PySide6.QtCore import QDate, QEvent, QPoint, QPointF, QRectF, QSize, Qt, QTimer
-from PySide6.QtGui import QAction, QColor, QFont, QIcon, QPainter, QPen, QPixmap
+from PySide6.QtGui import QAction, QColor, QCursor, QFont, QIcon, QPainter, QPen, QPixmap
 from PySide6.QtWidgets import (
     QAbstractItemView,
     QAbstractScrollArea,
@@ -114,15 +115,17 @@ QPushButton#danger { background: #ffffff; border-color: #ecc9c6; color: #b4453a;
 QPushButton#danger:hover { background: #fbf0ef; color: #b4453a; }
 QPushButton#danger:disabled { background: #f5f6f7; border-color: #e3e7eb; color: #aab1b8; }
 QPushButton#winBtn {
-  background: transparent; border: none; border-radius: 6px; color: #5b6672;
-  font-size: 14px; padding: 0;
+  background: transparent; border: none; border-radius: 6px; color: #5b6672; padding: 0;
 }
 QPushButton#winBtn:hover { background: #eef2f6; color: #1f2933; }
 QPushButton#winClose {
-  background: transparent; border: none; border-radius: 6px; color: #5b6672;
-  font-size: 13px; padding: 0;
+  background: transparent; border: none; border-radius: 6px; color: #5b6672; padding: 0;
 }
 QPushButton#winClose:hover { background: #e15b4d; color: #ffffff; }
+QPushButton#titleAction {
+  background: transparent; border: 1px solid transparent; border-radius: 7px; padding: 0;
+}
+QPushButton#titleAction:hover { background: #eef4fa; border-color: #dce6f0; }
 QComboBox, QDateEdit, QLineEdit, QSpinBox {
   min-height: 28px; padding: 5px 9px; border: 1px solid #d9dee3;
   border-radius: 6px; background: #ffffff; color: #2b333c;
@@ -1317,7 +1320,7 @@ class MainWindow(QMainWindow):
         self.setWindowTitle(APP_VERSION)
         self.setWindowIcon(app_icon())
         self.resize(1680, 980)
-        self.setMinimumSize(1280, 760)
+        self.setMinimumSize(860, 600)
         self._build_ui()
         self.refresh()
         QTimer.singleShot(0, lambda: self.plan.center_on_date(today()))
@@ -1381,22 +1384,35 @@ class MainWindow(QMainWindow):
         layout.addWidget(title)
         layout.addWidget(version)
         layout.addStretch()
-        self.refresh_today_button = QPushButton("刷新到今天")
+        self.refresh_today_button = QPushButton()
+        self.refresh_today_button.setObjectName("titleAction")
         self.refresh_today_button.setIcon(self.style().standardIcon(QStyle.SP_BrowserReload))
+        self.refresh_today_button.setFixedSize(36, 32)
         self.refresh_today_button.setToolTip("更新日期与提醒，并将甘特图定位到今天")
         self.refresh_today_button.clicked.connect(self.refresh_today)
         layout.addWidget(self.refresh_today_button)
-        min_button = QPushButton("-")
-        max_button = QPushButton("□")
-        close_button = QPushButton("x")
+        divider = QFrame()
+        divider.setFrameShape(QFrame.VLine)
+        divider.setStyleSheet("color:#e5e9ee;")
+        divider.setFixedHeight(22)
+        layout.addWidget(divider)
+        min_button = QPushButton()
+        max_button = QPushButton()
+        close_button = QPushButton()
+        min_button.setIcon(self.style().standardIcon(QStyle.SP_TitleBarMinButton))
+        max_button.setIcon(self.style().standardIcon(QStyle.SP_TitleBarMaxButton))
+        close_button.setIcon(self.style().standardIcon(QStyle.SP_TitleBarCloseButton))
+        min_button.setToolTip("最小化")
+        max_button.setToolTip("最大化")
+        close_button.setToolTip("关闭")
         self.btn_win_max = max_button
         for button in [min_button, max_button]:
             button.setObjectName("winBtn")
-            button.setFixedSize(36, 28)
+            button.setFixedSize(38, 32)
             button.setFocusPolicy(Qt.NoFocus)
             layout.addWidget(button)
         close_button.setObjectName("winClose")
-        close_button.setFixedSize(36, 28)
+        close_button.setFixedSize(42, 32)
         close_button.setFocusPolicy(Qt.NoFocus)
         layout.addWidget(close_button)
         min_button.clicked.connect(self.showMinimized)
@@ -1507,10 +1523,43 @@ class MainWindow(QMainWindow):
     def _toggle_max_restore(self) -> None:
         if self.isMaximized():
             self.showNormal()
-            self.btn_win_max.setText("□")
+            self.btn_win_max.setIcon(self.style().standardIcon(QStyle.SP_TitleBarMaxButton))
+            self.btn_win_max.setToolTip("最大化")
         else:
             self.showMaximized()
-            self.btn_win_max.setText("❐")
+            self.btn_win_max.setIcon(self.style().standardIcon(QStyle.SP_TitleBarNormalButton))
+            self.btn_win_max.setToolTip("还原")
+
+    def nativeEvent(self, event_type, message):
+        if sys.platform == "win32" and not self.isMaximized():
+            msg = wintypes.MSG.from_address(int(message))
+            if msg.message == 0x0084:  # WM_NCHITTEST
+                point = self.mapFromGlobal(QCursor.pos())
+                margin = 8
+                left = point.x() <= margin
+                right = point.x() >= self.width() - margin
+                top = point.y() <= margin
+                bottom = point.y() >= self.height() - margin
+                hit = None
+                if left and top:
+                    hit = 13  # HTTOPLEFT
+                elif right and top:
+                    hit = 14  # HTTOPRIGHT
+                elif left and bottom:
+                    hit = 16  # HTBOTTOMLEFT
+                elif right and bottom:
+                    hit = 17  # HTBOTTOMRIGHT
+                elif left:
+                    hit = 10  # HTLEFT
+                elif right:
+                    hit = 11  # HTRIGHT
+                elif top:
+                    hit = 12  # HTTOP
+                elif bottom:
+                    hit = 15  # HTBOTTOM
+                if hit is not None:
+                    return True, hit
+        return super().nativeEvent(event_type, message)
 
     def _resize_edge_at(self, global_pos: QPoint) -> Qt.Edge | None:
         if self.isMaximized():
