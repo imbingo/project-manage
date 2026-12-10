@@ -1088,7 +1088,9 @@ class TaskPlanWidget(QAbstractScrollArea):
             for task in project.tasks:
                 if task.status != "Closed":
                     parent_id = task.parentId
-                    while parent_id and parent_id in tasks_by_id:
+                    seen = set()
+                    while parent_id and parent_id in tasks_by_id and parent_id not in seen:
+                        seen.add(parent_id)
                         visible_closed.add(parent_id)
                         parent_id = tasks_by_id[parent_id].parentId
             self.rows = [(task, depth) for task, depth in self.rows if task.status != "Closed" or task.id in visible_closed]

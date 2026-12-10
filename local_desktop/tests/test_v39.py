@@ -145,6 +145,18 @@ def test_hide_closed_keeps_closed_parent_with_open_descendant():
     assert [task.id for task, _depth in plan.rows] == [parent.id, open_child.id]
 
 
+def test_hide_closed_ancestor_walk_stops_on_parent_cycle():
+    first = Task(id="cycle-a", title="A", parentId="cycle-b", status="Ongoing", startDate=today())
+    second = Task(id="cycle-b", title="B", parentId="cycle-a", status="Closed", startDate=today())
+    project = Project(id="cycle-project", tasks=[first, second])
+    plan = TaskPlanWidget()
+    plan.hide_closed = True
+
+    plan.set_project(project, today())
+
+    assert plan.rows == []
+
+
 def test_overview_write_daily_keeps_overview_page(monkeypatch):
     window = window_for_workspace(monkeypatch, workspace_with_tasks())
     window.navigate_to("总览")
