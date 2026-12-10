@@ -1,0 +1,57 @@
+name: Release Windows desktop
+
+on:
+  push:
+    tags:
+      - 'local-desktop-v*'
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Prepare dependencies
+        run: python local_desktop/bootstrap.py --prepare
+      - name: Check release version
+        working-directory: local_desktop
+        run: |
+          $version = & ../.venv/Scripts/python.exe -c "from src.models import APP_VERSION; print(APP_VERSION.replace('Project_Manage_LocalV', ''))"
+          if ($env:GITHUB_REF_NAME -ne "local-desktop-v$version") { throw 'Tag does not match APP_VERSION' }
+      - name: Test
+        working-directory: local_desktop
+        env:
+          QT_QPA_PLATFORM: offscreen
+        run: |
+          & ../.venv/Scripts/python.exe -m pytest tests -q
+          if ($LASTEXITCODE -ne 0) { throw 'Tests failed' }
+          & ../.venv/Scripts/python.exe main.py --smoke-test
+          if ($LASTEXITCODE -ne 0) { throw 'Source smoke test failed' }
+      - name: Build installer
+        run: ./local_desktop/build_setup.ps1
+      - name: Validate packaged application
+        run: |
+          $exe = Get-ChildItem local_desktop/dist/Project_Manage_LocalV*.exe | Where-Object { $_.Name -notlike '*_Setup.exe' } | Select-Object -First 1
+          $env:QT_QPA_PLATFORM = 'offscreen'
+          $env:PROJECT_MANAGE_SMOKE_DIR = Join-Path $env:RUNNER_TEMP 'packaged-smoke'
+          $process = Start-Process $exe.FullName -ArgumentList '--smoke-test' -Wait -PassThru
+          if ($process.ExitCode -ne 0) { throw 'Packaged smoke test failed' }
+          if (!(Test-Path "$env:PROJECT_MANAGE_SMOKE_DIR/success.txt")) { throw 'Missing smoke result' }
+      - name: Publish release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $setup = Get-ChildItem local_desktop/dist/*_Setup.exe | Select-Object -First 1
+          $checksum = $setup.FullName.Replace('_Setup.exe', '_SHA256.txt')
+          $hash = (Get-FileHash -Algorithm SHA256 $setup.FullName).Hash.ToLower()
+          "$hash  $($setup.Name)" | Set-Content -Encoding ascii $checksum
+          gh release create $env:GITHUB_REF_NAME $setup.FullName $checksum --verify-tag --title "Project Manage Local $($env:GITHUB_REF_NAME.Replace('local-desktop-', ''))" --notes-file .github/desktop-release-notes.md
+          if ($LASTEXITCODE -ne 0) { throw 'Release publication failed' }
