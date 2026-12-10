@@ -8,13 +8,16 @@ from datetime import date
 from pathlib import Path
 
 from PySide6.QtCore import QDate, QPoint, QPointF, QRectF, QSize, Qt, QTimer
-from PySide6.QtGui import QAction, QColor, QFont, QIcon, QPainter, QPen, QPixmap
+from PySide6.QtGui import QAction, QKeySequence, QColor, QFont, QIcon, QPainter, QPen, QPixmap, QShortcut
 from PySide6.QtWidgets import (
     QAbstractItemView,
+    QAbstractSpinBox,
     QAbstractScrollArea,
     QApplication,
     QCalendarWidget,
+    QCheckBox,
     QComboBox,
+    QCompleter,
     QDateEdit,
     QDialog,
     QFileDialog,
@@ -415,6 +418,8 @@ def set_windows_app_id() -> None:
 class AppDialog(QDialog):
     def __init__(self, title: str, description: str = "", parent=None, size: QSize | None = None) -> None:
         super().__init__(parent)
+        QShortcut(QKeySequence("Ctrl+Return"), self, activated=self.accept)
+        QShortcut(QKeySequence("Ctrl+Enter"), self, activated=self.accept)
         self.setWindowTitle(title)
         self.setWindowIcon(app_icon())
         self.setObjectName("modernDialog")
@@ -548,14 +553,6 @@ class ProjectDialog(AppDialog):
         form.addRow("下一步计划", self.next_step)
         self.add_standard_buttons()
 
-    def browse_archive_path(self) -> None:
-        path, _ = QFileDialog.getOpenFileName(self, "选择归档文件", "", "All Files (*.*)")
-        if not path:
-            directory = QFileDialog.getExistingDirectory(self, "选择归档目录")
-            path = directory or ""
-        if path:
-            self.archive_path.setText(path)
-
     def values(self) -> dict:
         return {
             "name": self.name.text().strip() or "未命名项目",
@@ -567,7 +564,7 @@ class ProjectDialog(AppDialog):
 
 
 class TaskDialog(AppDialog):
-    def __init__(self, project: Project, task: Task | None = None, selected_date: str = "", parent=None) -> None:
+    def __init__(self, project: Project, task: Task | None = None, selected_date: str = "", parent=None, people: list[str] | None = None) -> None:
         super().__init__(
             "编辑任务" if task else "新增任务",
             "维护任务层级、周期、负责人、状态、进度和归档信息。",
@@ -583,10 +580,16 @@ class TaskDialog(AppDialog):
         self.risk.addItems(["H", "M", "L"])
         self.title = QLineEdit(task.title if task else "")
         self.responsible = QLineEdit(task.responsible if task else "")
+        completer = QCompleter(list(people or []), self)
+        completer.setCaseSensitivity(Qt.CaseInsensitive)
+        completer.setFilterMode(Qt.MatchContains)
+        self.responsible.setCompleter(completer)
         self.start = make_date_edit(task.startDate if task else (selected_date or today()))
         self.duration = QSpinBox()
         self.duration.setRange(1, 999)
         self.duration.setValue(max(1, parse_int(task.duration, 3)) if task else 3)
+        start_date = self.start.date()
+        self.end = make_date_edit(start_date.addDays(self.duration.value() - 1).toString("yyyy-MM-dd"))
         self.status = QComboBox()
         self.status.addItems(["Open", "Ongoing", "Closed"])
         self.completed = make_date_edit(task.completedDate if task and task.completedDate else (selected_date or today()))
@@ -596,11 +599,14 @@ class TaskDialog(AppDialog):
         self.archive_type.addItems(["实验数据", "汇报PPT", "会议纪要", "图片截图", "交付版本", "其他"])
         self.archive_keywords = QLineEdit(getattr(task, "archiveKeywords", "") if task else "")
         self.archive_path = QLineEdit(getattr(task, "archivePath", "") if task else "")
-        browse_archive = QPushButton("选择归档文件/目录")
-        browse_archive.clicked.connect(self.browse_archive_path)
+        browse_file = QPushButton("选文件")
+        browse_file.clicked.connect(self.browse_archive_file)
+        browse_directory = QPushButton("选目录")
+        browse_directory.clicked.connect(self.browse_archive_directory)
         archive_path_row = QHBoxLayout()
         archive_path_row.addWidget(self.archive_path, 1)
-        archive_path_row.addWidget(browse_archive)
+        archive_path_row.addWidget(browse_file)
+        archive_path_row.addWidget(browse_directory)
         if task:
             self.archive_type.setCurrentText(getattr(task, "archiveType", "实验数据") or "实验数据")
         progress = latest_entry(task) if task else ProgressEntry(entryDate=selected_date or today())
@@ -622,6 +628,7 @@ class TaskDialog(AppDialog):
         form.addRow("负责人", self.responsible)
         form.addRow("开始日期", self.start)
         form.addRow("工期", self.duration)
+        form.addRow("结束日期", self.end)
         form.addRow("状态", self.status)
         form.addRow("计划%", self.planned)
         form.addRow("实际%", self.actual)
@@ -630,13 +637,37 @@ class TaskDialog(AppDialog):
         form.addRow("归档类型", self.archive_type)
         form.addRow("归档关键词", self.archive_keywords)
         form.addRow("归档文件/目录", archive_path_row)
+        self.start.dateChanged.connect(self._sync_end_from_start_duration)
+        self.duration.valueChanged.connect(self._sync_end_from_start_duration)
+        self.end.dateChanged.connect(self._sync_duration_from_end)
         self.add_standard_buttons()
 
-    def browse_archive_path(self) -> None:
+    def _sync_end_from_start_duration(self, *_args) -> None:
+        end_date = self.start.date().addDays(self.duration.value() - 1)
+        self.end.blockSignals(True)
+        self.end.setDate(end_date)
+        self.end.blockSignals(False)
+
+    def _sync_duration_from_end(self, *_args) -> None:
+        start_date = self.start.date()
+        end_date = self.end.date()
+        if end_date < start_date:
+            end_date = start_date
+            self.end.blockSignals(True)
+            self.end.setDate(start_date)
+            self.end.blockSignals(False)
+        duration = max(1, start_date.daysTo(end_date) + 1)
+        self.duration.blockSignals(True)
+        self.duration.setValue(duration)
+        self.duration.blockSignals(False)
+
+    def browse_archive_file(self) -> None:
         path, _ = QFileDialog.getOpenFileName(self, "选择归档文件", "", "All Files (*.*)")
-        if not path:
-            directory = QFileDialog.getExistingDirectory(self, "选择归档目录")
-            path = directory or ""
+        if path:
+            self.archive_path.setText(path)
+
+    def browse_archive_directory(self) -> None:
+        path = QFileDialog.getExistingDirectory(self, "选择归档目录")
         if path:
             self.archive_path.setText(path)
 
@@ -667,6 +698,7 @@ class DailyDialog(AppDialog):
         selected_date: str = "",
         parent=None,
         selected_task_id: str | None = None,
+        people: list[str] | None = None,
     ) -> None:
         super().__init__(
             "编辑日报" if log else "新增日报",
@@ -680,6 +712,10 @@ class DailyDialog(AppDialog):
             self.task.addItem(item.title, item.id)
         self.date = make_date_edit(log.date if log else (selected_date or today()))
         self.responsible = QLineEdit(log.responsible if log else "")
+        completer = QCompleter(list(people or []), self)
+        completer.setCaseSensitivity(Qt.CaseInsensitive)
+        completer.setFilterMode(Qt.MatchContains)
+        self.responsible.setCompleter(completer)
         self.plan_text = QTextEdit(log.planText if log else "")
         self.actual_text = QTextEdit(log.actualText if log else "")
         self.plan_text.setFixedHeight(76)
@@ -699,8 +735,17 @@ class DailyDialog(AppDialog):
             self.result.setCurrentText(log.result)
         elif selected_task_id:
             self.task.setCurrentIndex(max(0, self.task.findData(selected_task_id)))
+        self._is_edit = log is not None
+        self._syncing_progress = False
         self._fill_responsible_from_selected_task(force=not bool(log and log.responsible))
-        self.task.currentIndexChanged.connect(lambda _index: self._fill_responsible_from_selected_task(force=True))
+        if not log:
+            self._fill_progress_from_selected_task()
+            self.result.setCurrentText("完成" if self.actual.value() == 100 else "部分完成")
+        self.task.currentIndexChanged.connect(self._task_changed)
+        self.result.currentTextChanged.connect(self._result_changed)
+        self.actual.valueChanged.connect(self._actual_changed)
+        if not log:
+            self._actual_changed(self.actual.value())
 
         form = self.form
         form.addRow("关联任务", self.task)
@@ -721,6 +766,54 @@ class DailyDialog(AppDialog):
             return
         if force or not self.responsible.text().strip():
             self.responsible.setText(task.responsible)
+
+    def _fill_progress_from_selected_task(self) -> None:
+        task_id = self.task.currentData()
+        task = next((item for item in self.project.tasks if item.id == task_id), None)
+        if task:
+            entry = latest_entry(task)
+            self.planned.setValue(entry.plannedProgress)
+            self.actual.setValue(entry.actualProgress)
+
+    def _task_changed(self, _index: int) -> None:
+        self._fill_responsible_from_selected_task(force=True)
+        if not getattr(self, "_is_edit", False):
+            self._fill_progress_from_selected_task()
+            self._actual_changed(self.actual.value())
+
+    def _result_changed(self, result: str) -> None:
+        if result != "完成" or self._syncing_progress:
+            return
+        self._syncing_progress = True
+        self.actual.blockSignals(True)
+        self.planned.blockSignals(True)
+        self.actual.setValue(100)
+        self.planned.setValue(max(self.planned.value(), 100))
+        self.actual.blockSignals(False)
+        self.planned.blockSignals(False)
+        self._syncing_progress = False
+
+    def _actual_changed(self, value: int) -> None:
+        if self._syncing_progress:
+            return
+        self._syncing_progress = True
+        self.result.blockSignals(True)
+        if value == 100 and self.result.currentText() != "延期":
+            self.result.setCurrentText("完成")
+            self.planned.blockSignals(True)
+            self.planned.setValue(100)
+            self.planned.blockSignals(False)
+        elif value < 100 and self.result.currentText() == "完成":
+            self.result.setCurrentText("部分完成")
+        self.result.blockSignals(False)
+        self._syncing_progress = False
+
+    def accept(self) -> None:
+        if self.result.currentText() == "延期" and not self.delay_reason.toPlainText().strip():
+            show_warning(self, "请填写延期原因", "日报结果为延期时，必须填写延期原因。")
+            self.delay_reason.setFocus()
+            return
+        super().accept()
 
     def values(self) -> dict:
         return {
@@ -752,11 +845,14 @@ class ArchiveDialog(AppDialog):
         self.owner = QLineEdit(archive.owner if archive else "")
         self.keywords = QLineEdit(archive.keywords if archive else "")
         self.path = QLineEdit(archive.path if archive else "")
-        browse = QPushButton("选择文件/目录")
-        browse.clicked.connect(self.browse_path)
+        browse_file = QPushButton("选文件")
+        browse_file.clicked.connect(self.browse_file)
+        browse_directory = QPushButton("选目录")
+        browse_directory.clicked.connect(self.browse_directory)
         path_row = QHBoxLayout()
         path_row.addWidget(self.path, 1)
-        path_row.addWidget(browse)
+        path_row.addWidget(browse_file)
+        path_row.addWidget(browse_directory)
         self.related_task = QComboBox()
         self.related_task.addItem("无关联任务", "")
         for task in project.tasks:
@@ -782,11 +878,13 @@ class ArchiveDialog(AppDialog):
         form.addRow("摘要/结论", self.summary)
         self.add_standard_buttons()
 
-    def browse_path(self) -> None:
+    def browse_file(self) -> None:
         path, _ = QFileDialog.getOpenFileName(self, "选择归档文件", "", "All Files (*.*)")
-        if not path:
-            directory = QFileDialog.getExistingDirectory(self, "选择归档目录")
-            path = directory or ""
+        if path:
+            self.path.setText(path)
+
+    def browse_directory(self) -> None:
+        path = QFileDialog.getExistingDirectory(self, "选择归档目录")
         if path:
             self.path.setText(path)
 
@@ -949,6 +1047,7 @@ class TaskPlanWidget(QAbstractScrollArea):
         super().__init__(parent)
         self.project: Project | None = None
         self.rows: list[tuple[Task, int]] = []
+        self.hide_closed = False
         self.dates: list[str] = []
         self.selected_date = today()
         self.selected_task_id: str | None = None
@@ -983,6 +1082,16 @@ class TaskPlanWidget(QAbstractScrollArea):
         changed_project = self.project is None or project is None or self.project.id != project.id
         self.project = project
         self.rows = ordered_tasks(project.tasks) if project else []
+        if self.hide_closed and project:
+            tasks_by_id = {task.id: task for task in project.tasks}
+            visible_closed = set()
+            for task in project.tasks:
+                if task.status != "Closed":
+                    parent_id = task.parentId
+                    while parent_id and parent_id in tasks_by_id:
+                        visible_closed.add(parent_id)
+                        parent_id = tasks_by_id[parent_id].parentId
+            self.rows = [(task, depth) for task, depth in self.rows if task.status != "Closed" or task.id in visible_closed]
         self.selected_date = selected_date or today()
         self.selected_task_id = selected_task_id
         self.dates = self._date_range()
@@ -1153,12 +1262,22 @@ class TaskPlanWidget(QAbstractScrollArea):
         font.setBold(False)
         painter.setFont(font)
 
-    def _paint_task_bar(self, painter: QPainter, task: Task, y: float, hx: int, today_value: str) -> None:
+    def _bar_rect(self, task: Task, y: float, hx: int | None = None) -> QRectF | None:
         if task.startDate not in self.dates:
-            return
+            return None
+        if hx is None:
+            hx = self.horizontalScrollBar().value()
         start_index = self.dates.index(task.startDate)
         x = self.left_width + start_index * self.day_width - hx + 10
         width = max(16, task.duration * self.day_width - 20)
+        return QRectF(x, y + 20, width, 24)
+
+    def _paint_task_bar(self, painter: QPainter, task: Task, y: float, hx: int, today_value: str) -> None:
+        bar_rect = self._bar_rect(task, y, hx)
+        if bar_rect is None:
+            return
+        x = bar_rect.x()
+        width = bar_rect.width()
         if x + width < self.left_width or x > self.viewport().width():
             return
         entry = latest_entry(task)
@@ -1170,8 +1289,8 @@ class TaskPlanWidget(QAbstractScrollArea):
             color = QColor("#dc2626")
         elif task.risk == "M":
             color = QColor("#d97706")
-        bar_y = y + 20
-        bar_h = 24
+        bar_y = bar_rect.y()
+        bar_h = bar_rect.height()
         painter.setPen(QPen(QColor("#dc2626") if overdue or task.risk == "H" else QColor("#cbd5e1"), 2 if overdue or task.risk == "H" else 1))
         painter.setBrush(QColor("#e5e7eb"))
         painter.drawRoundedRect(QRectF(x, bar_y, width, bar_h), 12, 12)
@@ -1248,6 +1367,14 @@ class TaskPlanWidget(QAbstractScrollArea):
                 self.selected_date = date_value
                 if self.on_date_selected:
                     self.on_date_selected(date_value)
+            row = self._hit_row(event.pos())
+            if row is not None:
+                task, _depth = self.rows[row]
+                bar_rect = self._bar_rect(task, self.header_height + row * self.row_height - self.verticalScrollBar().value())
+                if bar_rect and bar_rect.contains(QPointF(event.pos())):
+                    self.selected_task_id = task.id
+                    if self.on_task_selected:
+                        self.on_task_selected(task.id)
             self.viewport().update()
             return
         row = self._hit_row(event.pos())
@@ -1270,6 +1397,35 @@ class TaskPlanWidget(QAbstractScrollArea):
         row = self._hit_row(event.pos())
         if row is not None and self.on_task_edit:
             self.on_task_edit(self.rows[row][0].id)
+
+    def wheelEvent(self, event) -> None:
+        delta = event.angleDelta()
+        modifiers = event.modifiers()
+        if modifiers & Qt.ControlModifier and delta.y():
+            old_width = self.day_width
+            new_width = max(24, min(120, old_width + (8 if delta.y() > 0 else -8)))
+            if new_width != old_width:
+                pointer_x = max(0, round(event.position().x() - self.left_width))
+                anchor_day = (pointer_x + self.horizontalScrollBar().value()) / old_width
+                self.day_width = new_width
+                self._update_scrollbars()
+                self.horizontalScrollBar().setValue(round(anchor_day * new_width - pointer_x))
+                self.viewport().update()
+            event.accept()
+            return
+        if modifiers & Qt.ShiftModifier and delta.y():
+            self.horizontalScrollBar().setValue(
+                self.horizontalScrollBar().value() - round(delta.y() / 120 * self.day_width)
+            )
+            event.accept()
+            return
+        if delta.x():
+            self.horizontalScrollBar().setValue(
+                self.horizontalScrollBar().value() - round(delta.x() / 120 * self.day_width)
+            )
+            event.accept()
+            return
+        super().wheelEvent(event)
 
     def contextMenuEvent(self, event) -> None:
         row = self._hit_row(event.pos())
@@ -1332,6 +1488,7 @@ class MainWindow(QMainWindow):
         self.resize(1680, 980)
         self.setMinimumSize(860, 600)
         self._build_ui()
+        self._install_shortcuts()
         self.refresh()
         QTimer.singleShot(0, lambda: self.plan.center_on_date(today()))
 
@@ -1341,6 +1498,55 @@ class MainWindow(QMainWindow):
                 return project
         projects = sorted_projects(self.workspace.projects)
         return projects[0] if projects else None
+
+    def _known_people(self) -> list[str]:
+        people = dict.fromkeys(
+            value.strip()
+            for project in self.workspace.projects
+            for value in [*(task.responsible for task in project.tasks), *(log.responsible for log in project.dailyLogs)]
+            if value and value.strip()
+        )
+        return list(people)
+
+    def _install_shortcuts(self) -> None:
+        shortcuts = [
+            ("Ctrl+N", self.add_task),
+            ("Ctrl+D", self.add_daily),
+            ("Ctrl+F", self._focus_page_search),
+            ("F5", self.refresh_today),
+        ]
+        for key, handler in shortcuts:
+            shortcut = QShortcut(QKeySequence(key), self)
+            shortcut.setContext(Qt.WindowShortcut)
+            shortcut.activated.connect(handler)
+        delete_shortcut = QShortcut(QKeySequence("Delete"), self)
+        delete_shortcut.setContext(Qt.WindowShortcut)
+        delete_shortcut.activated.connect(self._delete_task_shortcut)
+
+    def _focus_page_search(self) -> None:
+        page = self.page_stack.currentWidget()
+        if not page:
+            return
+        for field in page.findChildren(QLineEdit):
+            if not field.isVisible():
+                continue
+            ancestor = field.parentWidget()
+            excluded = False
+            while ancestor and ancestor is not page:
+                if isinstance(ancestor, (QAbstractSpinBox, QComboBox)):
+                    excluded = True
+                    break
+                ancestor = ancestor.parentWidget()
+            if not excluded:
+                field.setFocus()
+                field.selectAll()
+                return
+
+    def _delete_task_shortcut(self) -> None:
+        focus = QApplication.focusWidget()
+        plan_has_focus = bool(focus and (focus is self.plan or self.plan.isAncestorOf(focus)))
+        if self.active_page_name == "任务计划" and plan_has_focus:
+            self.delete_task()
 
     def _build_ui(self) -> None:
         root = QWidget()
@@ -1447,9 +1653,11 @@ class MainWindow(QMainWindow):
 
         add_task = QPushButton("新增任务")
         add_task.setObjectName("primary")
+        add_task.setToolTip("新增任务 (Ctrl+N)")
         add_task.clicked.connect(self.add_task)
         add_daily = QPushButton("写日报")
         add_daily.setObjectName("alt")
+        add_daily.setToolTip("写日报 (Ctrl+D)")
         add_daily.clicked.connect(self.add_daily)
         top_layout.addWidget(add_task)
         top_layout.addWidget(add_daily)
@@ -1584,6 +1792,9 @@ class MainWindow(QMainWindow):
         self.plan_filter_label = QLabel("全部任务")
         self.plan_filter_label.setStyleSheet("background:#f3f4f6;border:1px solid #e5e7eb;border-radius:12px;padding:7px 12px;font-weight:800;color:#334155;")
         header.addWidget(self.plan_filter_label)
+        self.hide_closed_checkbox = QCheckBox("隐藏已完成")
+        self.hide_closed_checkbox.toggled.connect(self._toggle_hide_closed)
+        header.addWidget(self.hide_closed_checkbox)
         self.plan_edit_task_button = QPushButton("编辑选中任务")
         self.plan_edit_task_button.clicked.connect(self.edit_task)
         self.plan_delete_task_button = QPushButton("删除选中任务")
@@ -1599,6 +1810,10 @@ class MainWindow(QMainWindow):
         self.plan.on_date_selected = self.select_date
         box.addWidget(self.plan, 1)
         return frame
+
+    def _toggle_hide_closed(self, checked: bool) -> None:
+        self.plan.hide_closed = checked
+        self.plan.set_project(self.plan.project, self.plan.selected_date, self.plan.selected_task_id)
 
     def _build_bottom_area(self) -> QWidget:
         self.context_tabs = QTabWidget()
@@ -1785,12 +2000,68 @@ class MainWindow(QMainWindow):
     def _show_page(self, name: str, builder) -> None:
         if name != "任务计划":
             old = self.page_widgets.get(name)
+            state = None
             if old is not None:
+                line_edits = [
+                    field for field in old.findChildren(QLineEdit)
+                    if field.objectName() != "inboxQuickAdd"
+                    and not isinstance(field.parentWidget(), (QAbstractSpinBox, QComboBox))
+                ]
+                combos = old.findChildren(QComboBox)
+                tables = old.findChildren(QTableWidget)
+                table_states = []
+                for table in tables:
+                    row = table.currentRow()
+                    item = table.item(row, 0) if 0 <= row < table.rowCount() else None
+                    table_states.append({
+                        "horizontal": table.horizontalScrollBar().value(),
+                        "vertical": table.verticalScrollBar().value(),
+                        "selected_id": item.data(Qt.UserRole) if item else None,
+                    })
+                state = {
+                    "page_name": old.property("_page_name"),
+                    "line_edits": [field.text() for field in line_edits],
+                    "combos": [(combo.currentIndex(), combo.currentText()) for combo in combos],
+                    "tables": table_states,
+                    "counts": (len(line_edits), len(combos), len(tables)),
+                }
                 self.page_stack.removeWidget(old)
                 old.deleteLater()
             page = builder()
+            page.setProperty("_page_name", name)
             self.page_widgets[name] = page
             self.page_stack.addWidget(page)
+            if state and state["page_name"] == name:
+                line_edits = [
+                    field for field in page.findChildren(QLineEdit)
+                    if field.objectName() != "inboxQuickAdd"
+                    and not isinstance(field.parentWidget(), (QAbstractSpinBox, QComboBox))
+                ]
+                combos = page.findChildren(QComboBox)
+                tables = page.findChildren(QTableWidget)
+                counts = (len(line_edits), len(combos), len(tables))
+                if counts == state["counts"]:
+                    for field, text in zip(line_edits, state["line_edits"]):
+                        field.setText(text)
+                    for combo, (index, text) in zip(combos, state["combos"]):
+                        found = combo.findText(text)
+                        combo.setCurrentIndex(found if found >= 0 else index)
+                    for table, table_state in zip(tables, state["tables"]):
+                        selected_id = table_state["selected_id"]
+                        if selected_id is not None:
+                            for row in range(table.rowCount()):
+                                item = table.item(row, 0)
+                                if item and item.data(Qt.UserRole) == selected_id:
+                                    table.selectRow(row)
+                                    break
+                    QTimer.singleShot(
+                        0,
+                        lambda current=tables, saved=state["tables"]: [
+                            (table.horizontalScrollBar().setValue(values["horizontal"]),
+                             table.verticalScrollBar().setValue(values["vertical"]))
+                            for table, values in zip(current, saved)
+                        ],
+                    )
         self.active_page_name = name
         self.sidebar.set_active(name)
         self.page_stack.setCurrentWidget(self.page_widgets[name])
@@ -1941,6 +2212,7 @@ class MainWindow(QMainWindow):
                 for col, value in enumerate(values):
                     item = QTableWidgetItem(str(value))
                     item.setToolTip(str(value))
+                    item.setData(Qt.UserRole, task.id)
                     if "逾期" in reason:
                         item.setBackground(QColor("#fee2e2"))
                     elif "高风险" in reason:
@@ -1974,7 +2246,8 @@ class MainWindow(QMainWindow):
                 show_info(page, "请选择任务", "请先选中一条每日任务。")
                 return
             self.workspace.selectedDate = date_input.date().toString("yyyy-MM-dd")
-            self._switch_to_task_plan(project.id, task.id)
+            self.workspace.selectedProjectId = project.id
+            self.selected_task_id = task.id
             self.add_daily()
 
         def edit_selected_task() -> None:
@@ -1982,7 +2255,8 @@ class MainWindow(QMainWindow):
             if not project or not task:
                 show_info(page, "请选择任务", "请先选中一条每日任务。")
                 return
-            self._switch_to_task_plan(project.id, task.id)
+            self.workspace.selectedProjectId = project.id
+            self.selected_task_id = task.id
             self.edit_task()
 
         def show_task_menu(pos: QPoint) -> None:
@@ -2397,6 +2671,14 @@ class MainWindow(QMainWindow):
             "待归档任务收集箱",
             "先收集暂时无法归入项目的待办、实验线索、资料和想法；转为任务时必须明确目标项目，避免“当前项目”含义不清。",
         )
+        quick_row = QHBoxLayout()
+        quick_add_input = QLineEdit()
+        quick_add_input.setObjectName("inboxQuickAdd")
+        quick_add_input.setPlaceholderText("快速记录：输入后回车直接加入待归档（来源=快速记录）")
+        quick_add_button = QPushButton("添加")
+        quick_row.addWidget(quick_add_input, 1)
+        quick_row.addWidget(quick_add_button)
+        layout.addLayout(quick_row)
         target_row = QHBoxLayout()
         target_project = QComboBox()
         target_project.setMinimumWidth(240)
@@ -2426,6 +2708,16 @@ class MainWindow(QMainWindow):
             target_hint.setText(f"将手动转入：{name}")
             if to_task_button:
                 to_task_button.setText(f"转为“{name}”任务")
+
+        def quick_add() -> None:
+            title = quick_add_input.text().strip()
+            if not title:
+                return
+            item = add_inbox_task(self.workspace, {"title": title, "source": "快速记录"})
+            suggest_inbox_task(self.workspace, item)
+            save_workspace(self.workspace)
+            self.refresh()
+            QTimer.singleShot(0, self._focus_quick_add)
 
         def render() -> None:
             rendered[:] = sorted(self.workspace.inboxTasks, key=lambda value: value.createdDate, reverse=True)
@@ -2539,6 +2831,8 @@ class MainWindow(QMainWindow):
 
         table.itemDoubleClicked.connect(lambda _item: edit_item())
         target_project.currentIndexChanged.connect(lambda _index: update_target_text())
+        quick_add_input.returnPressed.connect(quick_add)
+        quick_add_button.clicked.connect(quick_add)
         actions = QHBoxLayout()
         for label, handler, obj in [
             ("新增待归档任务", add_item, "primary"),
@@ -2561,6 +2855,12 @@ class MainWindow(QMainWindow):
         render()
         update_target_text()
         return page
+
+    def _focus_quick_add(self) -> None:
+        page = self.page_stack.currentWidget()
+        field = page.findChild(QLineEdit, "inboxQuickAdd") if page else None
+        if field:
+            field.setFocus()
 
     def _build_daily_log_page(self) -> QWidget:
         page, layout = self._page_shell("日报记录", "跨项目日报流水，默认查看全部项目；编辑或删除时会自动切换到该日报所属项目。")
@@ -3430,20 +3730,25 @@ class MainWindow(QMainWindow):
             archive_type.setCurrentText(archive_type_from_text(f"{item.title} {item.description}"))
             keywords = QLineEdit(item.source)
             path_input = QLineEdit()
-            browse = QPushButton("选择文件/目录")
+            browse_file = QPushButton("选文件")
+            browse_directory = QPushButton("选目录")
 
-            def browse_path() -> None:
+            def browse_file_path() -> None:
                 path, _ = QFileDialog.getOpenFileName(chooser, "选择归档文件", "", "All Files (*.*)")
-                if not path:
-                    directory = QFileDialog.getExistingDirectory(chooser, "选择归档目录")
-                    path = directory or ""
                 if path:
                     path_input.setText(path)
 
-            browse.clicked.connect(browse_path)
+            def browse_directory_path() -> None:
+                path = QFileDialog.getExistingDirectory(chooser, "选择归档目录")
+                if path:
+                    path_input.setText(path)
+
+            browse_file.clicked.connect(browse_file_path)
+            browse_directory.clicked.connect(browse_directory_path)
             path_row = QHBoxLayout()
             path_row.addWidget(path_input, 1)
-            path_row.addWidget(browse)
+            path_row.addWidget(browse_file)
+            path_row.addWidget(browse_directory)
             form.addRow("目标项目", project_combo)
             form.addRow("关联任务", task_combo)
             form.addRow("档案类型", archive_type)
@@ -3841,7 +4146,7 @@ class MainWindow(QMainWindow):
 
     def _add_child_task(self, project: Project, parent_task: Task) -> None:
         self._activate_task(project, parent_task)
-        dialog = TaskDialog(project, selected_date=self.workspace.selectedDate, parent=self)
+        dialog = TaskDialog(project, selected_date=self.workspace.selectedDate, parent=self, people=self._known_people())
         parent_index = dialog.parent_task.findData(parent_task.id)
         if parent_index >= 0:
             dialog.parent_task.setCurrentIndex(parent_index)
@@ -3955,7 +4260,7 @@ class MainWindow(QMainWindow):
             result="部分完成",
             delayReason="",
         )
-        dialog = DailyDialog(project, draft, today(), self)
+        dialog = DailyDialog(project, draft, today(), self, people=self._known_people())
         if dialog.exec() != QDialog.Accepted:
             return
         self._save_log_values(None, dialog.values())
@@ -4008,7 +4313,7 @@ class MainWindow(QMainWindow):
         project = self.current_project()
         if not project:
             return
-        dialog = TaskDialog(project, selected_date=self.workspace.selectedDate, parent=self)
+        dialog = TaskDialog(project, selected_date=self.workspace.selectedDate, parent=self, people=self._known_people())
         if dialog.exec() != QDialog.Accepted:
             return
         values = dialog.values()
@@ -4023,7 +4328,7 @@ class MainWindow(QMainWindow):
         if not project or not task:
             show_info(self, "请选择任务", "请先在任务计划视图中选中一行。")
             return
-        dialog = TaskDialog(project, task, self.workspace.selectedDate, self)
+        dialog = TaskDialog(project, task, self.workspace.selectedDate, self, people=self._known_people())
         if dialog.exec() != QDialog.Accepted:
             return
         values = dialog.values()
@@ -4069,7 +4374,7 @@ class MainWindow(QMainWindow):
         if not project.tasks:
             show_warning(self, "缺少任务", "请先新增任务，再填写日报。")
             return
-        dialog = DailyDialog(project, selected_date=self.workspace.selectedDate, parent=self, selected_task_id=self.selected_task_id)
+        dialog = DailyDialog(project, selected_date=self.workspace.selectedDate, parent=self, selected_task_id=self.selected_task_id, people=self._known_people())
         if dialog.exec() != QDialog.Accepted:
             return
         self._save_log_values(None, dialog.values())
@@ -4080,7 +4385,7 @@ class MainWindow(QMainWindow):
         if not project or not log:
             show_info(self, "请选择日报", "请先在日报记录中选中一行。")
             return
-        dialog = DailyDialog(project, log, self.workspace.selectedDate, self)
+        dialog = DailyDialog(project, log, self.workspace.selectedDate, self, people=self._known_people())
         if dialog.exec() != QDialog.Accepted:
             return
         self._save_log_values(log, dialog.values())
@@ -4278,5 +4583,3 @@ def main() -> int:
     finally:
         if mutex:
             kernel.CloseHandle(ctypes.c_void_p(mutex))
-
-
