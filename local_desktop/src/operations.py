@@ -155,8 +155,19 @@ def delete_daily_log(project: Project, log_id: str) -> None:
 
 def merge_workspace(target: Workspace, incoming: Workspace) -> None:
     first_new_project_id = None
+    archive_folders = {
+        project.archiveFolder.casefold()
+        for project in target.projects
+        if project.archiveFolder
+    }
     for project in incoming.projects:
         old_project_id = project.id
+        if project.archiveFolder:
+            archive_folder_key = project.archiveFolder.casefold()
+            if archive_folder_key in archive_folders:
+                project.archiveFolder = ""
+            else:
+                archive_folders.add(archive_folder_key)
         project.id = str(uuid4())
         first_new_project_id = first_new_project_id or project.id
         task_ids = {}

@@ -19,6 +19,7 @@ from src.archive_fs import (
 )
 from src.import_export import normalize_workspace
 from src.models import ArchiveItem, Project, Task, Workspace
+from src.operations import merge_workspace
 from src.storage import load_workspace, save_workspace
 
 
@@ -301,3 +302,29 @@ def test_storage_roundtrip_keeps_archive_fields_and_types(tmp_path, monkeypatch)
     ]
     payload = json.loads((tmp_path / "ProjectDeskLocal" / "workspace.json").read_text(encoding="utf-8"))
     assert payload["workspace"]["archiveRoot"] == workspace.archiveRoot
+
+
+def test_merge_workspace_clears_archive_folder_collisions_and_keeps_local_root():
+    target = Workspace(
+        archiveRoot="C:/local/archive",
+        projects=[Project(id="existing", name="已有", archiveFolder="Shared")],
+    )
+    incoming = Workspace(
+        archiveRoot=r"\\evil\share",
+        selectedProjectId="incoming-1",
+        projects=[
+            Project(id="incoming-1", name="冲突项目", archiveFolder="shared"),
+            Project(id="incoming-2", name="新项目", archiveFolder="NewFolder"),
+            Project(id="incoming-3", name="重复新项目", archiveFolder="newfolder"),
+        ],
+    )
+
+    merge_workspace(target, incoming)
+
+    assert target.archiveRoot == "C:/local/archive"
+    assert [project.archiveFolder for project in target.projects] == [
+        "Shared",
+        "",
+        "NewFolder",
+        "",
+    ]
