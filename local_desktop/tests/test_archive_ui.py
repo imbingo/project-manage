@@ -224,10 +224,11 @@ def test_task_plan_drop_associates_files_with_task_under_drop_point(tmp_path):
     assert received == [("selected", task.id)]
     QApplication.processEvents()
 
-    assert received == [
-        ("selected", task.id),
-        ([str(source)], task.id),
-    ]
+    assert len(received) == 2
+    assert received[0] == ("selected", task.id)
+    paths, task_id = received[1]
+    assert [Path(path) for path in paths] == [source]
+    assert task_id == task.id
 
 
 def test_main_window_drop_defers_archive_import(tmp_path, monkeypatch):
@@ -258,7 +259,10 @@ def test_main_window_drop_defers_archive_import(tmp_path, monkeypatch):
     assert event.dropAction() == Qt.CopyAction
     assert received == []
     QApplication.processEvents()
-    assert received == [([str(source)], task.id)]
+    assert len(received) == 1
+    paths, task_id = received[0]
+    assert [Path(path) for path in paths] == [source]
+    assert task_id == task.id
     window.close()
 
 
