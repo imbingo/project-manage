@@ -2011,13 +2011,19 @@ class MainWindow(QMainWindow):
                 ]
                 combos = old.findChildren(QComboBox)
                 tables = old.findChildren(QTableWidget)
+                pending_table_scroll = getattr(old, "_pending_table_scroll", None)
                 table_states = []
-                for table in tables:
+                for index, table in enumerate(tables):
                     row = table.currentRow()
                     item = table.item(row, 0) if 0 <= row < table.rowCount() else None
+                    pending = (
+                        pending_table_scroll[index]
+                        if pending_table_scroll is not None and index < len(pending_table_scroll)
+                        else None
+                    )
                     table_states.append({
-                        "horizontal": table.horizontalScrollBar().value(),
-                        "vertical": table.verticalScrollBar().value(),
+                        "horizontal": pending["horizontal"] if pending else table.horizontalScrollBar().value(),
+                        "vertical": pending["vertical"] if pending else table.verticalScrollBar().value(),
                         "selected_id": item.data(Qt.UserRole) if item else None,
                     })
                 state = {
@@ -2056,14 +2062,27 @@ class MainWindow(QMainWindow):
                                 if item and item.data(Qt.UserRole) == selected_id:
                                     table.selectRow(row)
                                     break
-                    QTimer.singleShot(
-                        0,
-                        lambda current=tables, saved=state["tables"]: [
-                            (table.horizontalScrollBar().setValue(values["horizontal"]),
-                             table.verticalScrollBar().setValue(values["vertical"]))
-                            for table, values in zip(current, saved)
-                        ],
-                    )
+                    page._pending_table_scroll = state["tables"]
+
+                    def restore_table_scroll(
+                        current_page=page,
+                        current_tables=tables,
+                        saved=state["tables"],
+                        page_name=name,
+                    ) -> None:
+                        if self.page_widgets.get(page_name) is not current_page:
+                            return
+                        try:
+                            for table, values in zip(current_tables, saved):
+                                table.horizontalScrollBar().setValue(values["horizontal"])
+                                table.verticalScrollBar().setValue(values["vertical"])
+                        except RuntimeError:
+                            return
+                        finally:
+                            if self.page_widgets.get(page_name) is current_page:
+                                current_page._pending_table_scroll = None
+
+                    QTimer.singleShot(0, restore_table_scroll)
         self.active_page_name = name
         self.sidebar.set_active(name)
         self.page_stack.setCurrentWidget(self.page_widgets[name])

@@ -237,6 +237,37 @@ def test_task_table_search_survives_refresh(monkeypatch):
     window.close()
 
 
+def test_table_scroll_survives_two_synchronous_refreshes(monkeypatch):
+    workspace = workspace_with_tasks()
+    project = workspace.projects[0]
+    project.tasks.extend(
+        Task(
+            id=f"scroll-task-{index}",
+            title=f"滚动任务 {index}",
+            startDate=today(),
+            duration=1,
+            status="Open",
+        )
+        for index in range(80)
+    )
+    window = window_for_workspace(monkeypatch, workspace)
+    window.show()
+    window.navigate_to("任务表格")
+    QApplication.processEvents()
+    table = window.page_stack.currentWidget().findChild(QTableWidget)
+    saved_scroll = table.verticalScrollBar().maximum()
+    assert saved_scroll > 0
+    table.verticalScrollBar().setValue(saved_scroll)
+
+    window.refresh()
+    window.refresh()
+    QApplication.processEvents()
+
+    restored = window.page_stack.currentWidget().findChild(QTableWidget)
+    assert restored.verticalScrollBar().value() == saved_scroll
+    window.close()
+
+
 def test_inbox_quick_add_creates_quick_record(monkeypatch):
     window = window_for_workspace(monkeypatch, workspace_with_tasks())
     window.navigate_to("待归档任务")
