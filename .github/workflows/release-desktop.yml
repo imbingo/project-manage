@@ -1,6 +1,7 @@
 name: Release Windows desktop
 
 on:
+  workflow_dispatch:
   push:
     tags:
       - 'local-desktop-v*'
@@ -25,14 +26,25 @@ jobs:
         working-directory: local_desktop
         run: |
           $version = & ../.venv/Scripts/python.exe -c "from src.models import APP_VERSION; print(APP_VERSION.replace('Project_Manage_LocalV', ''))"
-          if ($env:GITHUB_REF_NAME -ne "local-desktop-v$version") { throw 'Tag does not match APP_VERSION' }
+          if ($env:GITHUB_EVENT_NAME -eq 'push' -and $env:GITHUB_REF_NAME -ne "local-desktop-v$version") { throw 'Tag does not match APP_VERSION' }
       - name: Test
         working-directory: local_desktop
         env:
           QT_QPA_PLATFORM: offscreen
         run: |
-          & ../.venv/Scripts/python.exe -m pytest tests -q
-          if ($LASTEXITCODE -ne 0) { throw 'Tests failed' }
+          & ../.venv/Scripts/python.exe -m pytest tests -q --junitxml=test-results.xml
+          if ($LASTEXITCODE -ne 0) {
+            [xml]$results = Get-Content test-results.xml
+            foreach ($case in $results.testsuites.testsuite.testcase) {
+              foreach ($failure in @($case.failure) + @($case.error)) {
+                if ($failure) {
+                  $message = "$($case.name): $($failure.InnerText)".Replace('%', '%25').Replace("`r", '%0D').Replace("`n", '%0A')
+                  Write-Output "::error::$message"
+                }
+              }
+            }
+            throw 'Tests failed'
+          }
           & ../.venv/Scripts/python.exe main.py --smoke-test
           if ($LASTEXITCODE -ne 0) { throw 'Source smoke test failed' }
       - name: Build installer
@@ -49,9 +61,11 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
+          $version = & .venv/Scripts/python.exe -c "import sys; sys.path.insert(0, 'local_desktop'); from src.models import APP_VERSION; print(APP_VERSION.replace('Project_Manage_LocalV', ''))"
+          $tag = "local-desktop-v$version"
           $setup = Get-ChildItem local_desktop/dist/*_Setup.exe | Select-Object -First 1
           $checksum = $setup.FullName.Replace('_Setup.exe', '_SHA256.txt')
           $hash = (Get-FileHash -Algorithm SHA256 $setup.FullName).Hash.ToLower()
           "$hash  $($setup.Name)" | Set-Content -Encoding ascii $checksum
-          gh release create $env:GITHUB_REF_NAME $setup.FullName $checksum --verify-tag --title "Project Manage Local $($env:GITHUB_REF_NAME.Replace('local-desktop-', ''))" --notes-file .github/desktop-release-notes.md
+          gh release create $tag $setup.FullName $checksum --verify-tag --title "Project Manage Local $($tag.Replace('local-desktop-', ''))" --notes-file .github/desktop-release-notes.md
           if ($LASTEXITCODE -ne 0) { throw 'Release publication failed' }
