@@ -317,7 +317,13 @@ def test_archive_edit_dialog_keeps_page_state(monkeypatch):
     assert table.verticalScrollBar().value() > 0
 
     dialogs = []
+    original_values = app_module.ArchiveDialog.values
     monkeypatch.setattr(app_module.ArchiveDialog, "exec", lambda dialog: dialogs.append(dialog) or QDialog.Accepted)
+    monkeypatch.setattr(
+        app_module.ArchiveDialog,
+        "values",
+        lambda dialog: {**original_values(dialog), "date": "2099-01-01"},
+    )
     next(button for button in page.findChildren(QPushButton) if button.text() == "编辑档案").click()
     QApplication.processEvents()
 
@@ -361,7 +367,13 @@ def test_inbox_edit_dialog_keeps_page_state(monkeypatch):
     assert table.verticalScrollBar().value() > 0
 
     dialogs = []
+    original_values = app_module.InboxTaskDialog.values
     monkeypatch.setattr(app_module.InboxTaskDialog, "exec", lambda dialog: dialogs.append(dialog) or QDialog.Accepted)
+    monkeypatch.setattr(
+        app_module.InboxTaskDialog,
+        "values",
+        lambda dialog: {**original_values(dialog), "createdDate": "2099-01-01"},
+    )
     next(button for button in page.findChildren(QPushButton) if button.text() == "编辑").click()
     QApplication.processEvents()
 

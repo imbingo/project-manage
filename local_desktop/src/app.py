@@ -2660,7 +2660,6 @@ class MainWindow(QMainWindow):
             if dialog.exec() == QDialog.Accepted:
                 update_archive(archive, dialog.values())
                 save_workspace(self.workspace)
-                render()
                 self.refresh()
 
         def delete_item() -> None:
@@ -2796,7 +2795,6 @@ class MainWindow(QMainWindow):
                 update_inbox_task(item, dialog.values())
                 suggest_inbox_task(self.workspace, item)
                 save_workspace(self.workspace)
-                render()
                 self.refresh()
 
         def delete_item() -> None:
