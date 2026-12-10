@@ -13,6 +13,7 @@ from src.archive_fs import (
     category_of,
     ensure_project_tree,
     project_dir,
+    relink_paths,
     rename_project_folder,
     sanitize_name,
     suggest_category,
@@ -328,3 +329,36 @@ def test_merge_workspace_clears_archive_folder_collisions_and_keeps_local_root()
         "NewFolder",
         "",
     ]
+
+
+def test_relink_paths_updates_archive_and_task_references_across_projects(tmp_path):
+    old_path = tmp_path / "old" / "file.txt"
+    new_path = tmp_path / "new" / "file.txt"
+    outside_path = tmp_path / "outside.txt"
+    first_archive = ArchiveItem(id="archive-1", path=str(old_path))
+    first_task = Task(id="task-1", archivePath=str(old_path))
+    second_archive = ArchiveItem(id="archive-2", path=str(old_path))
+    second_task = Task(id="task-2", archivePath=str(outside_path))
+    workspace = Workspace(
+        projects=[
+            Project(
+                id="project-1",
+                name="项目一",
+                archives=[first_archive],
+                tasks=[first_task],
+            ),
+            Project(
+                id="project-2",
+                name="项目二",
+                archives=[second_archive],
+                tasks=[second_task],
+            ),
+        ],
+    )
+
+    relink_paths(workspace, old_path, new_path)
+
+    assert first_archive.path == str(new_path)
+    assert first_task.archivePath == str(new_path)
+    assert second_archive.path == str(new_path)
+    assert second_task.archivePath == str(outside_path)

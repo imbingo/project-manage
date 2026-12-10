@@ -64,6 +64,7 @@ from .archive_fs import (
     category_of,
     ensure_project_tree,
     project_dir,
+    relink_paths,
     rename_project_folder,
     suggest_category,
 )
@@ -4637,6 +4638,8 @@ class MainWindow(QMainWindow):
                     task=task,
                     move=selected["move"],
                 )
+                if selected["move"] and destination.resolve() != source.resolve():
+                    relink_paths(self.workspace, source, destination)
                 add_archive(project, {
                     "title": source.stem,
                     "type": category,

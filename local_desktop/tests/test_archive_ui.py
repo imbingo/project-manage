@@ -97,6 +97,49 @@ def test_import_archive_files_copies_and_registers_archive_metadata(tmp_path, mo
     assert source.exists()
 
 
+def test_move_archive_import_relinks_existing_paths_across_projects(tmp_path, monkeypatch):
+    source = tmp_path / "source.txt"
+    source.write_text("data", encoding="utf-8")
+    task = Task(id="task-1", title="测试任务", archivePath=str(source))
+    archive = ArchiveItem(id="existing-archive", title="原有归档", path=str(source))
+    project = Project(
+        id="project-1",
+        name="项目",
+        tasks=[task],
+        archives=[archive],
+    )
+    other_archive = ArchiveItem(id="other-archive", title="跨项目归档", path=str(source))
+    other_project = Project(id="project-2", name="另一个项目", archives=[other_archive])
+    workspace = Workspace(
+        selectedProjectId=project.id,
+        archiveRoot=str(tmp_path / "archive-root"),
+        projects=[project, other_project],
+    )
+    window = make_window(monkeypatch, workspace)
+    monkeypatch.setattr(ArchiveImportDialog, "exec", lambda _dialog: QDialog.Accepted)
+    monkeypatch.setattr(
+        ArchiveImportDialog,
+        "values",
+        lambda _dialog: {
+            "files": [(str(source), "参考资料")],
+            "projectId": project.id,
+            "taskId": task.id,
+            "move": True,
+        },
+    )
+    monkeypatch.setattr(app_module, "show_info", lambda *_args, **_kwargs: None)
+
+    window.import_archive_files([source], task.id)
+
+    destination = Path(project.archives[-1].path)
+    assert not source.exists()
+    assert destination.is_file()
+    assert archive.path == str(destination)
+    assert task.archivePath == str(destination)
+    assert other_archive.path == str(destination)
+    window.close()
+
+
 def test_import_dialog_defaults_to_the_project_owning_the_given_task(tmp_path, monkeypatch):
     task_a = Task(id="task-a", title="A任务")
     project_a = Project(id="project-a", name="项目A", tasks=[task_a])

@@ -240,6 +240,16 @@ def _rewritten_path(value: str, old_dir: Path, new_dir: Path) -> str:
     return str(new_dir / relative)
 
 
+def relink_paths(workspace: Workspace, old: Path, new: Path) -> None:
+    old_path = Path(old)
+    new_path = Path(new)
+    for project in workspace.projects:
+        for archive in project.archives:
+            archive.path = _rewritten_path(archive.path, old_path, new_path)
+        for task in project.tasks:
+            task.archivePath = _rewritten_path(task.archivePath, old_path, new_path)
+
+
 def rename_project_folder(workspace: Workspace, project: Project, new_name: str) -> bool:
     if not project.archiveFolder:
         return True
