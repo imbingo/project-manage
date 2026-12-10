@@ -21,7 +21,7 @@ from src.app import (
     populate_archive_type_combo,
 )
 from src.archive_fs import ensure_project_tree
-from src.models import ArchiveItem, Project, Task, Workspace
+from src.models import ArchiveItem, InboxTask, Project, Task, Workspace
 
 
 def qapp() -> QApplication:
@@ -114,11 +114,78 @@ def test_task_plan_drop_associates_files_with_task_under_drop_point(tmp_path):
     event = QDropEvent(point, Qt.CopyAction, mime_data, Qt.LeftButton, Qt.NoModifier)
 
     widget.dropEvent(event)
+    assert event.isAccepted()
+    assert received == [("selected", task.id)]
+    QApplication.processEvents()
 
     assert received == [
         ("selected", task.id),
         ([str(source)], task.id),
     ]
+
+
+def test_main_window_drop_defers_archive_import(tmp_path, monkeypatch):
+    qapp()
+    source = tmp_path / "input.txt"
+    task = Task(id="task-1", title="测试任务")
+    project = Project(id="project-1", name="项目", tasks=[task])
+    window = make_window(
+        monkeypatch,
+        Workspace(selectedProjectId=project.id, projects=[project]),
+    )
+    window.selected_task_id = task.id
+    received = []
+    window.import_archive_files = lambda paths, task_id: received.append((paths, task_id))
+    mime_data = QMimeData()
+    mime_data.setUrls([QUrl.fromLocalFile(str(source))])
+    event = QDropEvent(
+        QPointF(0, 0),
+        Qt.CopyAction,
+        mime_data,
+        Qt.LeftButton,
+        Qt.NoModifier,
+    )
+
+    window.dropEvent(event)
+
+    assert event.isAccepted()
+    assert received == []
+    QApplication.processEvents()
+    assert received == [([str(source)], task.id)]
+    window.close()
+
+
+def test_inbox_manual_archive_suggests_category_from_item_text(monkeypatch):
+    qapp()
+    project = Project(id="project-1", name="项目")
+    inbox_item = InboxTask(id="inbox-1", title="设备手册整理", description="整理设备手册")
+    window = make_window(
+        monkeypatch,
+        Workspace(
+            selectedProjectId=project.id,
+            projects=[project],
+            inboxTasks=[inbox_item],
+        ),
+    )
+    dialogs = []
+    monkeypatch.setattr(QDialog, "exec", lambda dialog: dialogs.append(dialog) or QDialog.Rejected)
+
+    window.open_inbox_view()
+    inbox_dialog = dialogs[-1]
+    inbox_dialog.findChild(QTableWidget).selectRow(0)
+    archive_button = next(
+        button for button in inbox_dialog.findChildren(QPushButton)
+        if button.text() == "手动归档到项目"
+    )
+    archive_button.click()
+
+    chooser = dialogs[-1]
+    archive_type = next(
+        combo for combo in chooser.findChildren(QComboBox)
+        if combo.findText("参考资料") >= 0 and combo.count() == 7
+    )
+    assert archive_type.currentText() == "参考资料"
+    window.close()
 
 
 def test_archive_type_selectors_default_new_and_preserve_legacy_or_unknown():
@@ -261,5 +328,7 @@ def test_edit_project_rename_failure_shows_requested_warning(tmp_path, monkeypat
     assert project.name == "新项目"
     assert project.archiveFolder == "旧项目"
     assert old_dir.is_dir()
-    assert messages == ["文件夹可能被占用，项目已改名，但归档文件夹仍是原名称。"]
+    assert messages == [
+        "项目已改名，但归档文件夹未能同步改名（目标文件夹已存在或原文件夹被占用），仍使用原文件夹。"
+    ]
     window.close()

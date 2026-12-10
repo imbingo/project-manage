@@ -1577,9 +1577,13 @@ class TaskPlanWidget(QAbstractScrollArea):
             self.selected_task_id = task_id
             if self.on_task_selected:
                 self.on_task_selected(task_id)
-        if self.on_files_dropped:
-            self.on_files_dropped(paths, task_id)
         event.acceptProposedAction()
+        if self.on_files_dropped:
+            callback = self.on_files_dropped
+            QTimer.singleShot(
+                0,
+                lambda paths=paths, task_id=task_id, callback=callback: callback(paths, task_id),
+            )
 
     def contextMenuEvent(self, event) -> None:
         row = self._hit_row(event.pos())
@@ -3958,7 +3962,10 @@ class MainWindow(QMainWindow):
             project_combo.currentIndexChanged.connect(lambda _index: refresh_tasks())
             refresh_tasks()
             archive_type = QComboBox()
-            populate_archive_type_combo(archive_type)
+            populate_archive_type_combo(
+                archive_type,
+                archive_type_from_text(f"{item.title} {item.description}"),
+            )
             keywords = QLineEdit(item.source)
             path_input = QLineEdit()
             browse_file = QPushButton("选文件")
@@ -4663,8 +4670,12 @@ class MainWindow(QMainWindow):
         if not paths:
             event.ignore()
             return
-        self.import_archive_files(paths, self.selected_task_id)
+        task_id = self.selected_task_id
         event.acceptProposedAction()
+        QTimer.singleShot(
+            0,
+            lambda paths=paths, task_id=task_id: self.import_archive_files(paths, task_id),
+        )
 
     def refresh_today(self) -> None:
         self.workspace.selectedDate = today()
@@ -4697,7 +4708,11 @@ class MainWindow(QMainWindow):
             rename_failed = not rename_project_folder(self.workspace, project, project.name)
         self.persist()
         if rename_failed:
-            show_warning(self, "归档文件夹未重命名", "文件夹可能被占用，项目已改名，但归档文件夹仍是原名称。")
+            show_warning(
+                self,
+                "归档文件夹未重命名",
+                "项目已改名，但归档文件夹未能同步改名（目标文件夹已存在或原文件夹被占用），仍使用原文件夹。",
+            )
 
     def delete_project(self) -> None:
         project = self.current_project()
