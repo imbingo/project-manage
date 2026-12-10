@@ -15,13 +15,14 @@ from pptx.enum.shapes import MSO_SHAPE
 from pptx.enum.text import PP_ALIGN
 from pptx.util import Inches, Pt
 
+from .archive_fs import ARCHIVE_CATEGORIES, LEGACY_TYPE_MAP
 from .metrics import add_days, latest_progress, project_progress, task_end_date, normalize_date, parse_int
 from .models import ArchiveItem, DailyLog, InboxTask, ProgressEntry, Project, Task, Workspace, new_id, to_dict, today, APP_VERSION
 
 LOCAL_KEYS = ("project-desk-local-v5", "project-desk-local-v4", "project-desk-v3")
 RISKS = {"H", "M", "L"}
 STATUSES = {"Open", "Ongoing", "Closed"}
-ARCHIVE_TYPES = {"实验数据", "汇报PPT", "会议纪要", "图片截图", "交付版本", "其他"}
+ARCHIVE_TYPES = set(LEGACY_TYPE_MAP) | {category for _code, category in ARCHIVE_CATEGORIES}
 INBOX_STATUSES = {"待归档", "待处理", "已转项目任务", "已转任务", "已归档到项目", "已归档", "已新建项目", "已建项目", "已忽略"}
 
 
@@ -103,6 +104,7 @@ def normalize_workspace(raw: Any) -> tuple[Workspace, list[str]]:
             tasks=tasks,
             dailyLogs=logs,
             archives=archives,
+            archiveFolder=str(pick(item, "archiveFolder", default="")),
         )
         projects.append(project)
     selected_project_id = str(pick(payload, "selectedProjectId", "selected_project_id", default=projects[0].id))
@@ -119,6 +121,7 @@ def normalize_workspace(raw: Any) -> tuple[Workspace, list[str]]:
         projects=projects,
         inboxTasks=inbox_tasks,
         version=str(pick(payload, "version", default=APP_VERSION)),
+        archiveRoot=str(pick(payload, "archiveRoot", default="")),
     )
     diagnostics.append(f"归一化项目 {len(projects)} 个、待归档任务 {len(inbox_tasks)} 条。")
     return workspace, diagnostics
@@ -157,7 +160,7 @@ def _normalize_task(item: dict[str, Any], payload: dict[str, Any]) -> Task:
         completedDate=clean_date(pick(item, "completedDate", "completed_date"), ""),
         note=str(pick(item, "note", "remark", default="")),
         archivePath=str(pick(item, "archivePath", "archive_path", "filePath", "file_path", default="")),
-        archiveType=str(pick(item, "archiveType", "archive_type", default="实验数据")),
+        archiveType=str(pick(item, "archiveType", "archive_type", default="实验与数据")),
         archiveKeywords=str(pick(item, "archiveKeywords", "archive_keywords", "keywords", default="")),
         progressEntries=entries,
     )
@@ -183,7 +186,7 @@ def _normalize_archive(item: dict[str, Any]) -> ArchiveItem:
     return ArchiveItem(
         id=str(pick(item, "id", default=new_id())),
         date=clean_date(pick(item, "date", "archiveDate", "archive_date")),
-        type=item_type if item_type in ARCHIVE_TYPES else "其他",
+        type=item_type,
         title=str(pick(item, "title", "name", default="未命名档案")),
         owner=str(pick(item, "owner", "responsible", default="")),
         keywords=str(pick(item, "keywords", "tags", default="")),

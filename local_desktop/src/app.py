@@ -7,8 +7,8 @@ import tempfile
 from datetime import date
 from pathlib import Path
 
-from PySide6.QtCore import QDate, QPoint, QPointF, QRectF, QSize, Qt, QTimer
-from PySide6.QtGui import QAction, QKeySequence, QColor, QFont, QIcon, QPainter, QPen, QPixmap, QShortcut
+from PySide6.QtCore import QDate, QPoint, QPointF, QRectF, QSize, Qt, QTimer, QUrl
+from PySide6.QtGui import QAction, QDesktopServices, QKeySequence, QColor, QFont, QIcon, QPainter, QPen, QPixmap, QShortcut
 from PySide6.QtWidgets import (
     QAbstractItemView,
     QAbstractSpinBox,
@@ -32,6 +32,7 @@ from PySide6.QtWidgets import (
     QMainWindow,
     QMenu,
     QProgressBar,
+    QRadioButton,
     QScrollArea,
     QPushButton,
     QSizePolicy,
@@ -56,6 +57,16 @@ from .import_export import (
     export_weekly_report_excel,
     load_workspace_json,
     week_bounds,
+)
+from .archive_fs import (
+    ARCHIVE_CATEGORIES,
+    archive_file,
+    category_of,
+    ensure_project_tree,
+    project_dir,
+    relink_paths,
+    rename_project_folder,
+    suggest_category,
 )
 from .metrics import add_days, days_between, overdue_count, project_progress, task_end_date, normalize_date, parse_int
 from .models import ArchiveItem, DailyLog, InboxTask, ProgressEntry, Project, Task, Workspace, today, APP_VERSION
@@ -88,6 +99,15 @@ STATUS_LABELS = {"Open": "未开始", "Ongoing": "进行中", "Closed": "已关�
 RISK_COLORS = {"H": "#dc2626", "M": "#d97706", "L": "#0f766e"}
 STATUS_COLORS = {"Open": "#64748b", "Ongoing": "#2563eb", "Closed": "#0f766e"}
 APP_USER_MODEL_ID = "imbingo.ProjectManageLocal"
+ARCHIVE_TYPE_NAMES = [category for _code, category in ARCHIVE_CATEGORIES]
+
+
+def populate_archive_type_combo(combo: QComboBox, current_type: str | None = None) -> None:
+    combo.addItems(ARCHIVE_TYPE_NAMES)
+    selected_type = "实验与数据" if current_type is None else str(current_type)
+    if combo.findText(selected_type) < 0:
+        combo.insertItem(0, selected_type)
+    combo.setCurrentText(selected_type)
 
 
 QSS = """
@@ -596,7 +616,10 @@ class TaskDialog(AppDialog):
         self.note = QTextEdit(task.note if task else "")
         self.note.setFixedHeight(82)
         self.archive_type = QComboBox()
-        self.archive_type.addItems(["实验数据", "汇报PPT", "会议纪要", "图片截图", "交付版本", "其他"])
+        populate_archive_type_combo(
+            self.archive_type,
+            getattr(task, "archiveType", None) if task else None,
+        )
         self.archive_keywords = QLineEdit(getattr(task, "archiveKeywords", "") if task else "")
         self.archive_path = QLineEdit(getattr(task, "archivePath", "") if task else "")
         browse_file = QPushButton("选文件")
@@ -607,8 +630,6 @@ class TaskDialog(AppDialog):
         archive_path_row.addWidget(self.archive_path, 1)
         archive_path_row.addWidget(browse_file)
         archive_path_row.addWidget(browse_directory)
-        if task:
-            self.archive_type.setCurrentText(getattr(task, "archiveType", "实验数据") or "实验数据")
         progress = latest_entry(task) if task else ProgressEntry(entryDate=selected_date or today())
         self.planned = QSpinBox()
         self.planned.setRange(0, 100)
@@ -833,14 +854,14 @@ class ArchiveDialog(AppDialog):
     def __init__(self, project: Project, archive: ArchiveItem | None = None, parent=None) -> None:
         super().__init__(
             "编辑项目档案" if archive else "新增项目档案",
-            "归档实验数据、会议纪要、交付版本或其他关键资料。",
+            "归档项目资料；分类用于归档文件夹和档案筛选。",
             parent,
             QSize(660, 650),
         )
         self.project = project
         self.date = make_date_edit(archive.date if archive else today())
         self.type = QComboBox()
-        self.type.addItems(["实验数据", "汇报PPT", "会议纪要", "图片截图", "交付版本", "其他"])
+        populate_archive_type_combo(self.type, archive.type if archive else None)
         self.title = QLineEdit(archive.title if archive else "")
         self.owner = QLineEdit(archive.owner if archive else "")
         self.keywords = QLineEdit(archive.keywords if archive else "")
@@ -862,7 +883,6 @@ class ArchiveDialog(AppDialog):
         self.summary = QTextEdit(archive.summary if archive else "")
         self.summary.setFixedHeight(110)
         if archive:
-            self.type.setCurrentText(archive.type)
             self.status.setCurrentText(archive.status)
             self.related_task.setCurrentIndex(max(0, self.related_task.findData(archive.relatedTaskId)))
 
@@ -891,10 +911,9 @@ class ArchiveDialog(AppDialog):
     def values(self) -> dict:
         title = self.title.text().strip()
         summary = self.summary.toPlainText().strip()
-        selected_type = self.type.currentText() or archive_type_from_text(f"{title} {summary} {self.keywords.text()}")
         return {
             "date": date_edit_text(self.date),
-            "type": selected_type,
+            "type": self.type.currentText(),
             "title": title or "未命名档案",
             "owner": self.owner.text().strip(),
             "keywords": self.keywords.text().strip(),
@@ -902,6 +921,96 @@ class ArchiveDialog(AppDialog):
             "path": self.path.text().strip(),
             "relatedTaskId": self.related_task.currentData() or "",
             "status": self.status.currentText(),
+        }
+
+
+class ArchiveImportDialog(AppDialog):
+    def __init__(
+        self,
+        workspace: Workspace,
+        paths: list[str | Path],
+        current_project_id: str | None = None,
+        task_id: str | None = None,
+        parent=None,
+    ) -> None:
+        super().__init__(
+            "导入归档文件",
+            "选择目标项目、分类和文件处理方式；任务关联仅记录在归档信息中，不会创建任务文件夹。",
+            parent,
+            QSize(760, 680),
+        )
+        self.workspace = workspace
+        self.paths = [str(path) for path in paths]
+        self.file_table = QTableWidget(len(self.paths), 2)
+        self.file_table.setHorizontalHeaderLabels(["文件名", "分类"])
+        self.file_table.setSelectionBehavior(QAbstractItemView.SelectRows)
+        self.file_table.setSelectionMode(QAbstractItemView.SingleSelection)
+        self.file_table.horizontalHeader().setSectionResizeMode(0, QHeaderView.Stretch)
+        self.file_table.horizontalHeader().setSectionResizeMode(1, QHeaderView.ResizeToContents)
+        self.file_table.verticalHeader().setVisible(False)
+        self.file_table.setMinimumHeight(220)
+        self.category_combos: list[QComboBox] = []
+        for row, path in enumerate(self.paths):
+            source = Path(path)
+            name_item = QTableWidgetItem(source.name)
+            name_item.setToolTip(path)
+            self.file_table.setItem(row, 0, name_item)
+            category_combo = QComboBox()
+            category_combo.addItems([category for _code, category in ARCHIVE_CATEGORIES])
+            category_combo.setCurrentText(suggest_category(source.name))
+            self.file_table.setCellWidget(row, 1, category_combo)
+            self.category_combos.append(category_combo)
+
+        self.project_combo = QComboBox()
+        for project in workspace.projects:
+            self.project_combo.addItem(project.name, project.id)
+        default_project_id = current_project_id or workspace.selectedProjectId
+        if default_project_id:
+            index = self.project_combo.findData(default_project_id)
+            if index >= 0:
+                self.project_combo.setCurrentIndex(index)
+
+        self.related_task_combo = QComboBox()
+        self.project_combo.currentIndexChanged.connect(lambda _index: self._populate_tasks())
+        self._populate_tasks(task_id)
+
+        self.copy_radio = QRadioButton("复制")
+        self.move_radio = QRadioButton("移动")
+        self.copy_radio.setChecked(True)
+        handling = QHBoxLayout()
+        handling.addWidget(self.copy_radio)
+        handling.addWidget(self.move_radio)
+        handling.addStretch()
+
+        self.form.addRow("待归档文件", self.file_table)
+        self.form.addRow("目标项目", self.project_combo)
+        self.form.addRow("关联任务", self.related_task_combo)
+        self.form.addRow("处理方式", handling)
+        self.add_standard_buttons()
+
+    def _populate_tasks(self, preferred_task_id: str | None = None) -> None:
+        self.related_task_combo.clear()
+        self.related_task_combo.addItem("不关联", "")
+        project_id = self.project_combo.currentData()
+        project = next((item for item in self.workspace.projects if item.id == project_id), None)
+        if not project:
+            return
+        for task in project.tasks:
+            self.related_task_combo.addItem(task.title, task.id)
+        if preferred_task_id:
+            index = self.related_task_combo.findData(preferred_task_id)
+            if index >= 0:
+                self.related_task_combo.setCurrentIndex(index)
+
+    def values(self) -> dict:
+        return {
+            "files": [
+                (path, combo.currentText())
+                for path, combo in zip(self.paths, self.category_combos)
+            ],
+            "projectId": self.project_combo.currentData(),
+            "taskId": self.related_task_combo.currentData() or "",
+            "move": self.move_radio.isChecked(),
         }
 
 
@@ -1066,6 +1175,9 @@ class TaskPlanWidget(QAbstractScrollArea):
         self.header_height = 56
         self.row_height = 52
         self.day_width = 64
+        self.on_files_dropped = None
+        self.setAcceptDrops(True)
+        self.viewport().setAcceptDrops(True)
         self.setMouseTracking(True)
         self.setFrameShape(QFrame.NoFrame)
         self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
@@ -1429,6 +1541,53 @@ class TaskPlanWidget(QAbstractScrollArea):
             return
         super().wheelEvent(event)
 
+    def dragEnterEvent(self, event) -> None:
+        if event.mimeData().hasUrls() and any(url.isLocalFile() for url in event.mimeData().urls()):
+            event.setDropAction(Qt.CopyAction)
+            event.accept()
+        else:
+            event.ignore()
+
+    def dragMoveEvent(self, event) -> None:
+        self.dragEnterEvent(event)
+
+    def dropEvent(self, event) -> None:
+        paths = [
+            url.toLocalFile()
+            for url in event.mimeData().urls()
+            if url.isLocalFile() and url.toLocalFile()
+        ]
+        if not paths:
+            event.ignore()
+            return
+
+        point = event.position().toPoint()
+        row = self._hit_row(point)
+        task_id = None
+        if row is not None:
+            task, _depth = self.rows[row]
+            if point.x() < self.left_width:
+                task_id = task.id
+            else:
+                bar_rect = self._bar_rect(
+                    task,
+                    self.header_height + row * self.row_height - self.verticalScrollBar().value(),
+                )
+                if bar_rect and bar_rect.contains(QPointF(point)):
+                    task_id = task.id
+        if task_id:
+            self.selected_task_id = task_id
+            if self.on_task_selected:
+                self.on_task_selected(task_id)
+        event.setDropAction(Qt.CopyAction)
+        event.accept()
+        if self.on_files_dropped:
+            callback = self.on_files_dropped
+            QTimer.singleShot(
+                0,
+                lambda paths=paths, task_id=task_id, callback=callback: callback(paths, task_id),
+            )
+
     def contextMenuEvent(self, event) -> None:
         row = self._hit_row(event.pos())
         if row is None or not self.on_task_context_menu:
@@ -1480,6 +1639,7 @@ class TaskWorkspace(QWidget):
 class MainWindow(QMainWindow):
     def __init__(self) -> None:
         super().__init__()
+        self.setAcceptDrops(True)
         QApplication.instance().setFont(QFont("Microsoft YaHei UI", 10))
         self.workspace: Workspace = load_workspace()
         self.selected_task_id: str | None = None
@@ -1664,7 +1824,17 @@ class MainWindow(QMainWindow):
         top_layout.addWidget(add_task)
         top_layout.addWidget(add_daily)
         top_layout.addWidget(self._menu_button("项目", [("项目设置", self.edit_project), ("新增项目", self.add_project), ("删除项目", self.delete_project)]))
-        top_layout.addWidget(self._menu_button("数据", [("导入 JSON", self.import_json), ("导出 JSON", self.export_json), ("导出 CSV", self.export_csv), ("导出 Excel", self.export_excel), ("导出本周周报", self.export_weekly_report), ("导出汇报 PPT", self.export_briefing_ppt), ("数据目录", self.open_data_dir)]))
+        top_layout.addWidget(self._menu_button("数据", [
+            ("导入 JSON", self.import_json),
+            ("导出 JSON", self.export_json),
+            ("导出 CSV", self.export_csv),
+            ("导出 Excel", self.export_excel),
+            ("导出本周周报", self.export_weekly_report),
+            ("导出汇报 PPT", self.export_briefing_ppt),
+            ("设置归档根目录…", self.set_archive_root),
+            ("补全项目归档目录", self.ensure_archive_directories),
+            ("数据目录", self.open_data_dir),
+        ]))
         return top
 
     def _menu_button(self, label: str, items: list[tuple[str, object]]) -> QToolButton:
@@ -1810,6 +1980,7 @@ class MainWindow(QMainWindow):
         self.plan.on_task_edit = self.edit_task_by_id
         self.plan.on_task_context_menu = self.show_current_task_context_menu
         self.plan.on_date_selected = self.select_date
+        self.plan.on_files_dropped = self.import_archive_files
         box.addWidget(self.plan, 1)
         return frame
 
@@ -2375,6 +2546,7 @@ class MainWindow(QMainWindow):
             edit_action = menu.addAction("编辑项目")
             weekly_action = menu.addAction("导出本周周报")
             ppt_action = menu.addAction("导出汇报 PPT")
+            archive_folder_action = menu.addAction("打开归档文件夹")
             menu.addSeparator()
             delete_action = menu.addAction("删除项目")
             chosen = menu.exec(table.viewport().mapToGlobal(pos))
@@ -2389,6 +2561,8 @@ class MainWindow(QMainWindow):
                 self.export_weekly_report()
             elif chosen == ppt_action:
                 self.export_briefing_ppt()
+            elif chosen == archive_folder_action:
+                self.open_project_archive_folder(project)
             elif chosen == delete_action:
                 self.delete_project()
 
@@ -2565,7 +2739,7 @@ class MainWindow(QMainWindow):
     def _build_archive_page(self) -> QWidget:
         page, layout = self._page_shell(
             "项目档案",
-            "按项目集中展示实验数据、汇报PPT、会议纪要、图片截图和交付版本；支持跨项目关键词搜索。",
+            "按固定分类集中展示项目资料；支持跨项目、状态和关键词筛选。",
         )
         search_row = QHBoxLayout()
         search_input = QLineEdit()
@@ -2576,16 +2750,24 @@ class MainWindow(QMainWindow):
         for item in self.workspace.projects:
             project_filter.addItem(item.name, item.id)
         type_filter = QComboBox()
-        type_filter.addItems(["全部类型", "实验数据", "会议纪要", "汇报PPT", "图片截图", "交付版本", "其他"])
+        type_filter.addItems(["全部类型", *ARCHIVE_TYPE_NAMES])
         status_filter = QComboBox()
         status_filter.addItems(["全部状态", "待整理", "已归档", "已完成", "待补充", "已废弃", "已过期"])
         result_label = QLabel()
         result_label.setStyleSheet("color:#6b7682;font-weight:900;")
+        other_reminder = QPushButton()
+        other_reminder.setObjectName("archiveOtherReminder")
+        other_reminder.setFlat(True)
+        other_reminder.setCursor(Qt.PointingHandCursor)
+        other_reminder.setStyleSheet("QPushButton { color:#2f6db0; border:0; padding:2px 4px; font-weight:800; }")
+        other_reminder.clicked.connect(lambda: type_filter.setCurrentText("其他"))
+        other_reminder.hide()
         search_row.addWidget(search_input, 1)
         search_row.addWidget(project_filter)
         search_row.addWidget(type_filter)
         search_row.addWidget(status_filter)
         search_row.addWidget(result_label)
+        search_row.addWidget(other_reminder)
         layout.addLayout(search_row)
 
         table = self._make_table(["项目", "日期", "类型", "标题", "负责人", "关键词", "摘要/结论", "路径", "状态", "关联任务"])
@@ -2594,6 +2776,15 @@ class MainWindow(QMainWindow):
 
         def task_name(project: Project, archive: ArchiveItem) -> str:
             return next((task.title for task in project.tasks if task.id == archive.relatedTaskId), "")
+
+        def update_other_reminder() -> None:
+            project = self.current_project()
+            count = sum(
+                1 for archive in project.archives
+                if category_of(archive.type) == "其他"
+            ) if project else 0
+            other_reminder.setText(f"有 {count} 个文件待整理（其他）")
+            other_reminder.setVisible(count > 0)
 
         def render() -> None:
             keyword = search_input.text().strip().lower()
@@ -2608,7 +2799,7 @@ class MainWindow(QMainWindow):
                 for archive in sorted(project.archives, key=lambda item: item.date, reverse=True):
                     total += 1
                     related_task_name = task_name(project, archive)
-                    if selected_type != "全部类型" and archive.type != selected_type:
+                    if selected_type != "全部类型" and category_of(archive.type) != selected_type:
                         continue
                     if selected_status != "全部状态" and archive.status != selected_status:
                         continue
@@ -2633,6 +2824,7 @@ class MainWindow(QMainWindow):
             table.setColumnWidth(3, 240)
             table.setColumnWidth(6, 260)
             table.setColumnWidth(7, 260)
+            update_other_reminder()
 
         def selected_archive_pair() -> tuple[Project, ArchiveItem] | tuple[None, None]:
             row = table.currentRow()
@@ -2696,6 +2888,14 @@ class MainWindow(QMainWindow):
                 button.setObjectName(obj)
             button.clicked.connect(handler)
             actions.addWidget(button)
+        open_archive_folder = QPushButton("打开归档文件夹")
+        open_archive_folder.clicked.connect(
+            lambda: self.open_project_archive_folder(self.current_project())
+        )
+        import_files = QPushButton("导入文件…")
+        import_files.clicked.connect(self.choose_archive_files)
+        actions.addWidget(open_archive_folder)
+        actions.addWidget(import_files)
         actions.addStretch()
         layout.addLayout(actions)
         render()
@@ -2824,6 +3024,8 @@ class MainWindow(QMainWindow):
             if not item.suggestedAction:
                 suggest_inbox_task(self.workspace, item)
             result = accept_inbox_suggestion(self.workspace, item, selected_target_project() or self.current_project())
+            if isinstance(result, Project):
+                self._ensure_project_archive_tree(result)
             save_workspace(self.workspace)
             render()
             self.refresh()
@@ -2853,6 +3055,7 @@ class MainWindow(QMainWindow):
             if not item:
                 return
             project = add_project_to_workspace(self.workspace, {"name": item.title or "新项目", "summary": item.description, "nextStep": "请补充任务台账。"})
+            self._ensure_project_archive_tree(project)
             item.status = "已新建项目"
             item.confirmed = True
             item.suggestedProjectId = project.id
@@ -3453,7 +3656,7 @@ class MainWindow(QMainWindow):
         header = QHBoxLayout()
         title = QLabel("项目档案")
         title.setStyleSheet("font-size:20px;font-weight:900;")
-        subtitle = QLabel("按项目集中展示实验数据、汇报PPT、会议纪要、图片截图和交付版本；支持跨项目关键词搜索。")
+        subtitle = QLabel("按固定分类集中展示项目资料；支持跨项目、状态和关键词筛选。")
         subtitle.setWordWrap(True)
         subtitle.setStyleSheet("color:#64748b;")
         title_box = QVBoxLayout()
@@ -3472,7 +3675,7 @@ class MainWindow(QMainWindow):
         for item in self.workspace.projects:
             project_filter.addItem(item.name, item.id)
         type_filter = QComboBox()
-        type_filter.addItems(["全部类型", "实验数据", "会议纪要", "汇报PPT", "图片截图", "交付版本", "其他"])
+        type_filter.addItems(["全部类型", *ARCHIVE_TYPE_NAMES])
         status_filter = QComboBox()
         status_filter.addItems(["全部状态", "待整理", "已归档", "已完成", "待补充", "已废弃", "已过期"])
         result_label = QLabel()
@@ -3512,7 +3715,7 @@ class MainWindow(QMainWindow):
                 for archive in sorted(project.archives, key=lambda item: item.date, reverse=True):
                     total += 1
                     related_task_name = task_name(project, archive)
-                    if selected_type != "全部类型" and archive.type != selected_type:
+                    if selected_type != "全部类型" and category_of(archive.type) != selected_type:
                         continue
                     if selected_status != "全部状态" and archive.status != selected_status:
                         continue
@@ -3710,6 +3913,8 @@ class MainWindow(QMainWindow):
                 suggest_inbox_task(self.workspace, item)
             current = self.current_project()
             result = accept_inbox_suggestion(self.workspace, item, current)
+            if isinstance(result, Project):
+                self._ensure_project_archive_tree(result)
             save_workspace(self.workspace)
             render()
             self.refresh()
@@ -3760,8 +3965,10 @@ class MainWindow(QMainWindow):
             project_combo.currentIndexChanged.connect(lambda _index: refresh_tasks())
             refresh_tasks()
             archive_type = QComboBox()
-            archive_type.addItems(["实验数据", "汇报PPT", "会议纪要", "图片截图", "交付版本", "其他"])
-            archive_type.setCurrentText(archive_type_from_text(f"{item.title} {item.description}"))
+            populate_archive_type_combo(
+                archive_type,
+                archive_type_from_text(f"{item.title} {item.description}"),
+            )
             keywords = QLineEdit(item.source)
             path_input = QLineEdit()
             browse_file = QPushButton("选文件")
@@ -3828,6 +4035,7 @@ class MainWindow(QMainWindow):
             if not item:
                 return
             project = add_project_to_workspace(self.workspace, {"name": item.title or "新项目", "summary": item.description, "nextStep": "请补充任务台账。"})
+            self._ensure_project_archive_tree(project)
             item.status = "已新建项目"
             item.confirmed = True
             item.suggestedProjectId = project.id
@@ -4154,6 +4362,9 @@ class MainWindow(QMainWindow):
         copy_action = menu.addAction("复制任务")
         locate_action = menu.addAction("定位到甘特图")
         menu.addSeparator()
+        archive_files_action = menu.addAction("归档文件到此任务…")
+        open_archive_folder_action = menu.addAction("打开项目归档文件夹")
+        menu.addSeparator()
         delete_action = menu.addAction("删除任务")
         delete_action.setIcon(self.style().standardIcon(QStyle.SP_TrashIcon))
 
@@ -4175,6 +4386,10 @@ class MainWindow(QMainWindow):
         elif chosen == locate_action:
             self._switch_to_task_plan(project.id, task.id)
             QTimer.singleShot(0, lambda value=task.startDate: self.plan.center_on_date(value))
+        elif chosen == archive_files_action:
+            self.choose_archive_files(task.id)
+        elif chosen == open_archive_folder_action:
+            self.open_project_archive_folder(project)
         elif chosen == delete_action:
             self.delete_task()
 
@@ -4303,6 +4518,179 @@ class MainWindow(QMainWindow):
         save_workspace(self.workspace)
         self.refresh()
 
+    def _set_archive_root(self, path: str) -> bool:
+        if not path:
+            return False
+        previous_root = self.workspace.archiveRoot
+        previous_folders = [project.archiveFolder for project in self.workspace.projects]
+        self.workspace.archiveRoot = path
+        try:
+            for project in self.workspace.projects:
+                ensure_project_tree(self.workspace, project)
+        except (OSError, ValueError) as exc:
+            self.workspace.archiveRoot = previous_root
+            for project, archive_folder in zip(self.workspace.projects, previous_folders):
+                project.archiveFolder = archive_folder
+            show_error(self, "设置失败", f"无法创建项目归档目录：{exc}")
+            return False
+        save_workspace(self.workspace)
+        return True
+
+    def set_archive_root(self) -> bool:
+        path = QFileDialog.getExistingDirectory(
+            self,
+            "设置归档根目录",
+            str(self.workspace.archiveRoot or ""),
+        )
+        return self._set_archive_root(path) if path else False
+
+    def _ensure_archive_root(self) -> bool:
+        if str(self.workspace.archiveRoot or "").strip():
+            return True
+        return self.set_archive_root()
+
+    def _ensure_project_archive_tree(self, project: Project) -> bool:
+        if not str(self.workspace.archiveRoot or "").strip():
+            return True
+        try:
+            ensure_project_tree(self.workspace, project)
+        except (OSError, ValueError) as exc:
+            show_warning(self, "归档目录创建失败", f"无法创建项目归档目录：{exc}")
+            return False
+        return True
+
+    def open_project_archive_folder(self, project: Project | None = None) -> bool:
+        if not self._ensure_archive_root():
+            return False
+        target = project or self.current_project()
+        if not target:
+            return False
+        old_folder = target.archiveFolder
+        try:
+            folder = ensure_project_tree(self.workspace, target)
+        except (OSError, ValueError) as exc:
+            show_error(self, "打开失败", f"无法创建项目归档目录：{exc}")
+            return False
+        if target.archiveFolder != old_folder:
+            save_workspace(self.workspace)
+        QDesktopServices.openUrl(QUrl.fromLocalFile(str(folder)))
+        return True
+
+    def choose_archive_files(self, task_id: str | None = None) -> None:
+        if not self._ensure_archive_root():
+            return
+        paths, _ = QFileDialog.getOpenFileNames(self, "选择归档文件", "", "All Files (*.*)")
+        if paths:
+            self.import_archive_files(paths, task_id)
+
+    def ensure_archive_directories(self) -> None:
+        if not self._ensure_archive_root():
+            return
+        try:
+            for project in self.workspace.projects:
+                ensure_project_tree(self.workspace, project)
+        except (OSError, ValueError) as exc:
+            show_error(self, "补全失败", f"无法创建项目归档目录：{exc}")
+            return
+        save_workspace(self.workspace)
+        show_info(self, "补全完成", f"已补全所有项目的归档目录。\n\n归档根目录：{self.workspace.archiveRoot}")
+
+    def import_archive_files(self, paths: list[str | Path], task_id: str | None = None) -> None:
+        if not paths or not self._ensure_archive_root():
+            return
+        dialog = ArchiveImportDialog(
+            self.workspace,
+            paths,
+            current_project_id=next(
+                (
+                    project.id
+                    for project in self.workspace.projects
+                    if task_id and any(task.id == task_id for task in project.tasks)
+                ),
+                self.workspace.selectedProjectId,
+            ),
+            task_id=task_id,
+            parent=self,
+        )
+        if dialog.exec() != QDialog.Accepted:
+            return
+
+        selected = dialog.values()
+        project = next(
+            (item for item in self.workspace.projects if item.id == selected["projectId"]),
+            None,
+        )
+        if not project:
+            show_warning(self, "归档失败", "请选择有效的目标项目。")
+            return
+        selected_task_id = selected["taskId"] or ""
+        task = next((item for item in project.tasks if item.id == selected_task_id), None)
+        failures: list[str] = []
+        succeeded = 0
+        for path, category in selected["files"]:
+            source = Path(path)
+            try:
+                destination = archive_file(
+                    self.workspace,
+                    project,
+                    source,
+                    category,
+                    task=task,
+                    move=selected["move"],
+                )
+                if selected["move"] and destination.resolve() != source.resolve():
+                    relink_paths(self.workspace, source, destination)
+                add_archive(project, {
+                    "title": source.stem,
+                    "type": category,
+                    "path": str(destination),
+                    "relatedTaskId": selected_task_id,
+                    "owner": task.responsible if task else "",
+                    "status": "已归档",
+                })
+                succeeded += 1
+            except Exception as exc:
+                failures.append(f"{source.name}: {exc}")
+
+        save_workspace(self.workspace)
+        self.refresh()
+        message = f"已归档 {succeeded} 个文件到 {project_dir(self.workspace, project)}"
+        if failures:
+            message += "\n\n以下文件未能归档：\n" + "\n".join(failures)
+        show_info(self, "归档完成", message)
+
+    def _local_drop_paths(self, mime_data) -> list[str]:
+        if not mime_data.hasUrls():
+            return []
+        return [
+            url.toLocalFile()
+            for url in mime_data.urls()
+            if url.isLocalFile() and url.toLocalFile()
+        ]
+
+    def dragEnterEvent(self, event) -> None:
+        if self._local_drop_paths(event.mimeData()):
+            event.setDropAction(Qt.CopyAction)
+            event.accept()
+        else:
+            event.ignore()
+
+    def dragMoveEvent(self, event) -> None:
+        self.dragEnterEvent(event)
+
+    def dropEvent(self, event) -> None:
+        paths = self._local_drop_paths(event.mimeData())
+        if not paths:
+            event.ignore()
+            return
+        task_id = self.selected_task_id
+        event.setDropAction(Qt.CopyAction)
+        event.accept()
+        QTimer.singleShot(
+            0,
+            lambda paths=paths, task_id=task_id: self.import_archive_files(paths, task_id),
+        )
+
     def refresh_today(self) -> None:
         self.workspace.selectedDate = today()
         self.selected_log_id = None
@@ -4315,7 +4703,8 @@ class MainWindow(QMainWindow):
         dialog = ProjectDialog(parent=self)
         if dialog.exec() != QDialog.Accepted:
             return
-        add_project_to_workspace(self.workspace, dialog.values())
+        project = add_project_to_workspace(self.workspace, dialog.values())
+        self._ensure_project_archive_tree(project)
         self.selected_task_id = None
         self.persist()
 
@@ -4326,8 +4715,18 @@ class MainWindow(QMainWindow):
         dialog = ProjectDialog(project, self)
         if dialog.exec() != QDialog.Accepted:
             return
+        old_name = project.name
         update_project(project, dialog.values())
+        rename_failed = False
+        if old_name != project.name and str(self.workspace.archiveRoot or "").strip():
+            rename_failed = not rename_project_folder(self.workspace, project, project.name)
         self.persist()
+        if rename_failed:
+            show_warning(
+                self,
+                "归档文件夹未重命名",
+                "项目已改名，但归档文件夹未能同步改名（目标文件夹已存在或原文件夹被占用），仍使用原文件夹。",
+            )
 
     def delete_project(self) -> None:
         project = self.current_project()
@@ -4482,6 +4881,7 @@ class MainWindow(QMainWindow):
             if mode == "cancel":
                 return
             if mode == "replace":
+                workspace.archiveRoot = self.workspace.archiveRoot
                 self.workspace = workspace
             else:
                 merge_workspace(self.workspace, workspace)

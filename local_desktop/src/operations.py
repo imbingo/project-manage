@@ -82,7 +82,7 @@ def add_task(project: Project, selected_date: str, values: dict) -> Task:
         completedDate=values.get("completedDate", ""),
         note=values.get("note", ""),
         archivePath=values.get("archivePath", ""),
-        archiveType=values.get("archiveType", "实验数据"),
+        archiveType=values.get("archiveType", "实验与数据"),
         archiveKeywords=values.get("archiveKeywords", ""),
     )
     upsert_progress(task, selected_date or task.startDate, int(values.get("plannedProgress", 0)), int(values.get("actualProgress", 0)))
@@ -155,8 +155,19 @@ def delete_daily_log(project: Project, log_id: str) -> None:
 
 def merge_workspace(target: Workspace, incoming: Workspace) -> None:
     first_new_project_id = None
+    archive_folders = {
+        project.archiveFolder.casefold()
+        for project in target.projects
+        if project.archiveFolder
+    }
     for project in incoming.projects:
         old_project_id = project.id
+        if project.archiveFolder:
+            archive_folder_key = project.archiveFolder.casefold()
+            if archive_folder_key in archive_folders:
+                project.archiveFolder = ""
+            else:
+                archive_folders.add(archive_folder_key)
         project.id = str(uuid4())
         first_new_project_id = first_new_project_id or project.id
         task_ids = {}
@@ -182,11 +193,12 @@ def merge_workspace(target: Workspace, incoming: Workspace) -> None:
 
 
 ARCHIVE_KEYWORDS = {
-    "实验数据": ["实验", "数据", "复测", "验证", "raw", "result", "结果"],
-    "会议纪要": ["会议", "纪要", "评审", "review", "同步"],
-    "汇报PPT": ["ppt", "汇报", "报告", "presentation", "材料"],
-    "图片截图": ["图片", "截图", "照片", "image", "png", "jpg"],
-    "交付版本": ["交付", "final", "版本", "发布"],
+    "需求与方案": ["需求", "方案", "评审", "requirement", "spec"],
+    "交付与成果": ["交付", "final", "版本", "发布", "专利", "论文", "release"],
+    "参考资料": ["手册", "manual", "datasheet", "规格书", "文献", "参考"],
+    "汇报与会议": ["会议", "纪要", "汇报", "周报", "ppt", "报告", "presentation", "材料"],
+    "实验与数据": ["实验", "数据", "复测", "验证", "raw", "result", "结果"],
+    "设计与模型": ["模型", "图纸", "model", "cad"],
 }
 
 

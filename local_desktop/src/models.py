@@ -5,7 +5,7 @@ from datetime import date
 from uuid import uuid4
 
 
-APP_VERSION = "Project_Manage_LocalV3.9"
+APP_VERSION = "Project_Manage_LocalV4.0"
 
 
 def new_id() -> str:
@@ -36,7 +36,7 @@ class Task:
     completedDate: str = ""
     note: str = ""
     archivePath: str = ""
-    archiveType: str = "实验数据"
+    archiveType: str = "实验与数据"
     archiveKeywords: str = ""
     progressEntries: list[ProgressEntry] = field(default_factory=list)
 
@@ -59,7 +59,7 @@ class DailyLog:
 class ArchiveItem:
     id: str = field(default_factory=new_id)
     date: str = field(default_factory=today)
-    type: str = "实验数据"  # 实验数据 / 汇报PPT / 会议纪要 / 图片截图 / 交付版本 / 其他
+    type: str = "实验与数据"
     title: str = "未命名档案"
     owner: str = ""
     keywords: str = ""
@@ -96,6 +96,7 @@ class Project:
     tasks: list[Task] = field(default_factory=list)
     dailyLogs: list[DailyLog] = field(default_factory=list)
     archives: list[ArchiveItem] = field(default_factory=list)
+    archiveFolder: str = ""
 
 
 @dataclass
@@ -105,6 +106,7 @@ class Workspace:
     projects: list[Project] = field(default_factory=list)
     inboxTasks: list[InboxTask] = field(default_factory=list)
     version: str = APP_VERSION
+    archiveRoot: str = ""
 
 
 def to_dict(value):
@@ -127,7 +129,7 @@ def sample_workspace() -> Workspace:
         tasks=[task],
         archives=[
             ArchiveItem(
-                type="实验数据",
+                type="实验与数据",
                 title="示例实验数据归档",
                 keywords="实验, 数据, 验证",
                 summary="这里记录实验目的、结论和原始数据路径，方便后续追溯。",
