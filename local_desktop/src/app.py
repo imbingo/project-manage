@@ -4867,6 +4867,7 @@ class MainWindow(QMainWindow):
             if mode == "cancel":
                 return
             if mode == "replace":
+                workspace.archiveRoot = self.workspace.archiveRoot
                 self.workspace = workspace
             else:
                 merge_workspace(self.workspace, workspace)

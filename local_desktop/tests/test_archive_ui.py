@@ -97,6 +97,38 @@ def test_import_archive_files_copies_and_registers_archive_metadata(tmp_path, mo
     assert source.exists()
 
 
+def test_replace_import_preserves_local_archive_root(tmp_path, monkeypatch):
+    local_root = r"\\local\archive"
+    previous = Workspace(
+        archiveRoot=local_root,
+        projects=[Project(id="local", name="本地项目")],
+    )
+    imported = Workspace(
+        archiveRoot=r"\\evil\share",
+        projects=[Project(id="imported", name="导入项目")],
+    )
+    window = make_window(monkeypatch, previous)
+    monkeypatch.setattr(
+        app_module.QFileDialog,
+        "getOpenFileName",
+        lambda *_args, **_kwargs: (str(tmp_path / "import.json"), ""),
+    )
+    monkeypatch.setattr(
+        app_module,
+        "load_workspace_json",
+        lambda _path: (imported, []),
+    )
+    monkeypatch.setattr(window, "_confirm_import_mode", lambda *_args: "replace")
+    monkeypatch.setattr(app_module, "show_info", lambda *_args, **_kwargs: None)
+    monkeypatch.setattr(app_module, "show_error", lambda *_args, **_kwargs: None)
+
+    window.import_json()
+
+    assert window.workspace is imported
+    assert window.workspace.archiveRoot == local_root
+    window.close()
+
+
 def test_task_plan_drop_associates_files_with_task_under_drop_point(tmp_path):
     qapp()
     source = tmp_path / "input.txt"
