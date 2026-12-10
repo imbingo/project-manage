@@ -2251,6 +2251,7 @@ class MainWindow(QMainWindow):
             self.workspace.selectedProjectId = project.id
             self.selected_task_id = task.id
             self.add_daily()
+            self.refresh()
 
         def edit_selected_task() -> None:
             project, task = selected_pair()
@@ -2260,6 +2261,7 @@ class MainWindow(QMainWindow):
             self.workspace.selectedProjectId = project.id
             self.selected_task_id = task.id
             self.edit_task()
+            self.refresh()
 
         def show_task_menu(pos: QPoint) -> None:
             item = table.itemAt(pos)

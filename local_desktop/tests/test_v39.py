@@ -173,6 +173,34 @@ def test_overview_write_daily_keeps_overview_page(monkeypatch):
     window.close()
 
 
+def test_overview_write_daily_cancel_refreshes_plan_selection(monkeypatch):
+    window = window_for_workspace(monkeypatch, workspace_with_tasks())
+    window.navigate_to("总览")
+    page = window.page_stack.currentWidget()
+    page.findChild(QTableWidget).selectRow(0)
+    monkeypatch.setattr(app_module.DailyDialog, "exec", lambda _dialog: QDialog.Rejected)
+
+    next(button for button in page.findChildren(QPushButton) if button.text() == "写日报").click()
+
+    assert window.active_page_name == "总览"
+    assert window.plan.selected_task_id == "task-a"
+    window.close()
+
+
+def test_overview_edit_task_cancel_refreshes_plan_selection(monkeypatch):
+    window = window_for_workspace(monkeypatch, workspace_with_tasks())
+    window.navigate_to("总览")
+    page = window.page_stack.currentWidget()
+    page.findChild(QTableWidget).selectRow(0)
+    monkeypatch.setattr(app_module.TaskDialog, "exec", lambda _dialog: QDialog.Rejected)
+
+    next(button for button in page.findChildren(QPushButton) if button.text() == "编辑任务").click()
+
+    assert window.active_page_name == "总览"
+    assert window.plan.selected_task_id == "task-a"
+    window.close()
+
+
 def test_task_table_search_survives_refresh(monkeypatch):
     window = window_for_workspace(monkeypatch, workspace_with_tasks())
     window.navigate_to("任务表格")
