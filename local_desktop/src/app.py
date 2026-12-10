@@ -786,11 +786,8 @@ class DailyDialog(AppDialog):
             return
         self._syncing_progress = True
         self.actual.blockSignals(True)
-        self.planned.blockSignals(True)
         self.actual.setValue(100)
-        self.planned.setValue(max(self.planned.value(), 100))
         self.actual.blockSignals(False)
-        self.planned.blockSignals(False)
         self._syncing_progress = False
 
     def _actual_changed(self, value: int) -> None:
@@ -800,9 +797,6 @@ class DailyDialog(AppDialog):
         self.result.blockSignals(True)
         if value == 100 and self.result.currentText() != "延期":
             self.result.setCurrentText("完成")
-            self.planned.blockSignals(True)
-            self.planned.setValue(100)
-            self.planned.blockSignals(False)
         elif value < 100 and self.result.currentText() == "完成":
             self.result.setCurrentText("部分完成")
         self.result.blockSignals(False)

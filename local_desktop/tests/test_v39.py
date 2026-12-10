@@ -77,6 +77,16 @@ def test_new_daily_dialog_prefills_and_updates_progress_on_task_change():
     assert dialog.responsible.text() == "负责人乙"
 
 
+def test_new_daily_dialog_preserves_planned_progress_when_latest_actual_is_complete():
+    project = workspace_with_tasks().projects[0]
+    task = project.tasks[0]
+    task.progressEntries.append(ProgressEntry(entryDate="2026-01-03", plannedProgress=80, actualProgress=100))
+
+    dialog = DailyDialog(project, selected_task_id=task.id)
+
+    assert (dialog.planned.value(), dialog.actual.value()) == (80, 100)
+
+
 def test_edit_daily_dialog_keeps_progress_values_when_task_changes():
     project = workspace_with_tasks().projects[0]
     log = DailyLog(taskId="task-a", plannedProgress=28, actualProgress=19, responsible="原负责人")
@@ -95,7 +105,7 @@ def test_daily_result_and_actual_progress_stay_linked():
 
     dialog.result.setCurrentText("完成")
     assert dialog.actual.value() == 100
-    assert dialog.planned.value() == 100
+    assert dialog.planned.value() == 70
 
     dialog.actual.setValue(75)
     assert dialog.result.currentText() == "部分完成"
