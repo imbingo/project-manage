@@ -4598,7 +4598,14 @@ class MainWindow(QMainWindow):
         dialog = ArchiveImportDialog(
             self.workspace,
             paths,
-            current_project_id=self.workspace.selectedProjectId,
+            current_project_id=next(
+                (
+                    project.id
+                    for project in self.workspace.projects
+                    if task_id and any(task.id == task_id for task in project.tasks)
+                ),
+                self.workspace.selectedProjectId,
+            ),
             task_id=task_id,
             parent=self,
         )

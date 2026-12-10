@@ -97,6 +97,30 @@ def test_import_archive_files_copies_and_registers_archive_metadata(tmp_path, mo
     assert source.exists()
 
 
+def test_import_dialog_defaults_to_the_project_owning_the_given_task(tmp_path, monkeypatch):
+    task_a = Task(id="task-a", title="A任务")
+    project_a = Project(id="project-a", name="项目A", tasks=[task_a])
+    project_b = Project(id="project-b", name="项目B")
+    workspace = Workspace(
+        selectedProjectId=project_b.id,
+        archiveRoot=str(tmp_path / "archive-root"),
+        projects=[project_a, project_b],
+    )
+    window = make_window(monkeypatch, workspace)
+    captured = {}
+
+    def capture_dialog(dialog):
+        captured["project_id"] = dialog.project_combo.currentData()
+        captured["task_id"] = dialog.related_task_combo.currentData()
+        return QDialog.Rejected
+
+    monkeypatch.setattr(ArchiveImportDialog, "exec", capture_dialog)
+    window.import_archive_files([tmp_path / "input.txt"], task_a.id)
+
+    assert captured == {"project_id": project_a.id, "task_id": task_a.id}
+    window.close()
+
+
 def test_replace_import_preserves_local_archive_root(tmp_path, monkeypatch):
     local_root = r"\\local\archive"
     previous = Workspace(
