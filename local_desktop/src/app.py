@@ -657,6 +657,12 @@ class TaskDialog(AppDialog):
             self.end.setDate(start_date)
             self.end.blockSignals(False)
         duration = max(1, start_date.daysTo(end_date) + 1)
+        if duration > self.duration.maximum():
+            duration = self.duration.maximum()
+            end_date = start_date.addDays(duration - 1)
+            self.end.blockSignals(True)
+            self.end.setDate(end_date)
+            self.end.blockSignals(False)
         self.duration.blockSignals(True)
         self.duration.setValue(duration)
         self.duration.blockSignals(False)

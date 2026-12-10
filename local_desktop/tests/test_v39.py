@@ -134,6 +134,17 @@ def test_task_dialog_start_duration_and_end_dates_sync_both_directions():
     assert dialog.values()["duration"] == 1
 
 
+def test_task_dialog_clamps_end_date_to_maximum_duration():
+    project = workspace_with_tasks().projects[0]
+    dialog = TaskDialog(project, selected_date="2026-06-01")
+    start_date = dialog.start.date()
+
+    dialog.end.setDate(start_date.addDays(1500))
+
+    assert dialog.duration.value() == 999
+    assert dialog.end.date() == start_date.addDays(998)
+
+
 def test_task_dialog_responsible_completer_uses_people_list():
     project = workspace_with_tasks().projects[0]
     dialog = TaskDialog(project, people=["负责人甲", "负责人乙"])
