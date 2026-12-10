@@ -5,8 +5,8 @@ from pathlib import Path
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
-from PySide6.QtCore import QMimeData, QPointF, Qt, QUrl
-from PySide6.QtGui import QDropEvent
+from PySide6.QtCore import QMimeData, QPoint, QPointF, Qt, QUrl
+from PySide6.QtGui import QDragEnterEvent, QDragMoveEvent, QDropEvent
 from PySide6.QtWidgets import QApplication, QComboBox, QDialog, QPushButton, QTableWidget
 
 from src import archive_fs
@@ -167,10 +167,17 @@ def test_task_plan_drop_associates_files_with_task_under_drop_point(tmp_path):
     mime_data = QMimeData()
     mime_data.setUrls([QUrl.fromLocalFile(str(source))])
     point = QPointF(20, widget.header_height + widget.row_height / 2)
-    event = QDropEvent(point, Qt.CopyAction, mime_data, Qt.LeftButton, Qt.NoModifier)
+    event = QDropEvent(
+        point,
+        Qt.CopyAction | Qt.MoveAction,
+        mime_data,
+        Qt.LeftButton,
+        Qt.NoModifier,
+    )
 
     widget.dropEvent(event)
     assert event.isAccepted()
+    assert event.dropAction() == Qt.CopyAction
     assert received == [("selected", task.id)]
     QApplication.processEvents()
 
@@ -196,7 +203,7 @@ def test_main_window_drop_defers_archive_import(tmp_path, monkeypatch):
     mime_data.setUrls([QUrl.fromLocalFile(str(source))])
     event = QDropEvent(
         QPointF(0, 0),
-        Qt.CopyAction,
+        Qt.CopyAction | Qt.MoveAction,
         mime_data,
         Qt.LeftButton,
         Qt.NoModifier,
@@ -205,9 +212,39 @@ def test_main_window_drop_defers_archive_import(tmp_path, monkeypatch):
     window.dropEvent(event)
 
     assert event.isAccepted()
+    assert event.dropAction() == Qt.CopyAction
     assert received == []
     QApplication.processEvents()
     assert received == [([str(source)], task.id)]
+    window.close()
+
+
+def test_archive_drag_enter_and_move_events_force_copy_action(monkeypatch):
+    qapp()
+    project = Project(id="project-1", name="项目")
+    window = make_window(
+        monkeypatch,
+        Workspace(selectedProjectId=project.id, projects=[project]),
+    )
+    widget = TaskPlanWidget()
+    mime_data = QMimeData()
+    mime_data.setUrls([QUrl.fromLocalFile("/tmp/input.txt")])
+
+    for target in (widget, window):
+        for event_type, handler_name in (
+            (QDragEnterEvent, "dragEnterEvent"),
+            (QDragMoveEvent, "dragMoveEvent"),
+        ):
+            event = event_type(
+                QPoint(0, 0),
+                Qt.CopyAction | Qt.MoveAction,
+                mime_data,
+                Qt.LeftButton,
+                Qt.NoModifier,
+            )
+            getattr(target, handler_name)(event)
+            assert event.isAccepted()
+            assert event.dropAction() == Qt.CopyAction
     window.close()
 
 

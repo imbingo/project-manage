@@ -1542,7 +1542,8 @@ class TaskPlanWidget(QAbstractScrollArea):
 
     def dragEnterEvent(self, event) -> None:
         if event.mimeData().hasUrls() and any(url.isLocalFile() for url in event.mimeData().urls()):
-            event.acceptProposedAction()
+            event.setDropAction(Qt.CopyAction)
+            event.accept()
         else:
             event.ignore()
 
@@ -1577,7 +1578,8 @@ class TaskPlanWidget(QAbstractScrollArea):
             self.selected_task_id = task_id
             if self.on_task_selected:
                 self.on_task_selected(task_id)
-        event.acceptProposedAction()
+        event.setDropAction(Qt.CopyAction)
+        event.accept()
         if self.on_files_dropped:
             callback = self.on_files_dropped
             QTimer.singleShot(
@@ -4665,7 +4667,8 @@ class MainWindow(QMainWindow):
 
     def dragEnterEvent(self, event) -> None:
         if self._local_drop_paths(event.mimeData()):
-            event.acceptProposedAction()
+            event.setDropAction(Qt.CopyAction)
+            event.accept()
         else:
             event.ignore()
 
@@ -4678,7 +4681,8 @@ class MainWindow(QMainWindow):
             event.ignore()
             return
         task_id = self.selected_task_id
-        event.acceptProposedAction()
+        event.setDropAction(Qt.CopyAction)
+        event.accept()
         QTimer.singleShot(
             0,
             lambda paths=paths, task_id=task_id: self.import_archive_files(paths, task_id),
