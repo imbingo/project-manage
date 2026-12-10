@@ -307,7 +307,7 @@ def test_archive_edit_dialog_keeps_page_state(monkeypatch):
     type_filter = next(combo for combo in combos if combo.findText("全部类型") >= 0)
     status_filter = next(combo for combo in combos if combo.findText("全部状态") >= 0)
     search.setText("共同关键词")
-    type_filter.setCurrentText("实验数据")
+    type_filter.setCurrentText("实验与数据")
     status_filter.setCurrentText("已归档")
     table = page.findChild(QTableWidget)
     selected_row = table.rowCount() - 1
@@ -335,7 +335,7 @@ def test_archive_edit_dialog_keeps_page_state(monkeypatch):
     restored_table = restored_page.findChild(QTableWidget)
     assert dialogs and dialogs[0].parentWidget() is page
     assert restored_search.text() == "共同关键词"
-    assert restored_type.currentText() == "实验数据"
+    assert restored_type.currentText() == "实验与数据"
     assert restored_status.currentText() == "已归档"
     assert restored_table.item(restored_table.currentRow(), 0).data(Qt.UserRole) == selected_archive_id
     assert restored_table.verticalScrollBar().value() > 0
