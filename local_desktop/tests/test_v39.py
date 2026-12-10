@@ -10,11 +10,11 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 from PySide6.QtCore import QDate, QPoint, QPointF, Qt
 from PySide6.QtGui import QWheelEvent
-from PySide6.QtWidgets import QApplication, QDialog, QLineEdit, QPushButton, QTableWidget
+from PySide6.QtWidgets import QApplication, QComboBox, QDialog, QLineEdit, QPushButton, QTableWidget
 
 import src.app as app_module
 from src.app import DailyDialog, MainWindow, TaskDialog, TaskPlanWidget
-from src.models import DailyLog, ProgressEntry, Project, Task, Workspace, today
+from src.models import ArchiveItem, DailyLog, InboxTask, ProgressEntry, Project, Task, Workspace, today
 
 
 def app():
@@ -279,6 +279,101 @@ def test_inbox_quick_add_creates_quick_record(monkeypatch):
     assert len(window.workspace.inboxTasks) == 1
     assert window.workspace.inboxTasks[0].title == "快速收集的想法"
     assert window.workspace.inboxTasks[0].source == "快速记录"
+    window.close()
+
+
+def test_archive_edit_dialog_keeps_page_state(monkeypatch):
+    workspace = workspace_with_tasks()
+    project = workspace.projects[0]
+    project.archives = [
+        ArchiveItem(
+            id=f"archive-{index}",
+            date=today(),
+            type="实验数据",
+            title=f"档案记录 {index}",
+            keywords="共同关键词",
+            status="已归档",
+        )
+        for index in range(20)
+    ]
+    window = window_for_workspace(monkeypatch, workspace)
+    window.resize(900, 600)
+    window.show()
+    window.navigate_to("项目档案")
+    QApplication.processEvents()
+    page = window.page_stack.currentWidget()
+    search = next(field for field in page.findChildren(QLineEdit) if field.placeholderText().startswith("搜索档案"))
+    combos = page.findChildren(QComboBox)
+    type_filter = next(combo for combo in combos if combo.findText("全部类型") >= 0)
+    status_filter = next(combo for combo in combos if combo.findText("全部状态") >= 0)
+    search.setText("共同关键词")
+    type_filter.setCurrentText("实验数据")
+    status_filter.setCurrentText("已归档")
+    table = page.findChild(QTableWidget)
+    selected_row = table.rowCount() - 1
+    table.selectRow(selected_row)
+    table.verticalScrollBar().setValue(table.verticalScrollBar().maximum())
+    selected_archive_id = table.item(selected_row, 0).data(Qt.UserRole)
+    assert table.verticalScrollBar().value() > 0
+
+    dialogs = []
+    monkeypatch.setattr(app_module.ArchiveDialog, "exec", lambda dialog: dialogs.append(dialog) or QDialog.Accepted)
+    next(button for button in page.findChildren(QPushButton) if button.text() == "编辑档案").click()
+    QApplication.processEvents()
+
+    restored_page = window.page_stack.currentWidget()
+    restored_search = next(field for field in restored_page.findChildren(QLineEdit) if field.placeholderText().startswith("搜索档案"))
+    restored_combos = restored_page.findChildren(QComboBox)
+    restored_type = next(combo for combo in restored_combos if combo.findText("全部类型") >= 0)
+    restored_status = next(combo for combo in restored_combos if combo.findText("全部状态") >= 0)
+    restored_table = restored_page.findChild(QTableWidget)
+    assert dialogs and dialogs[0].parentWidget() is page
+    assert restored_search.text() == "共同关键词"
+    assert restored_type.currentText() == "实验数据"
+    assert restored_status.currentText() == "已归档"
+    assert restored_table.item(restored_table.currentRow(), 0).data(Qt.UserRole) == selected_archive_id
+    assert restored_table.verticalScrollBar().value() > 0
+    window.close()
+
+
+def test_inbox_edit_dialog_keeps_page_state(monkeypatch):
+    workspace = workspace_with_tasks()
+    workspace.projects.append(Project(id="project-b", name="第二项目"))
+    workspace.inboxTasks = [
+        InboxTask(id=f"inbox-{index}", title=f"待归档记录 {index}", source="测试")
+        for index in range(20)
+    ]
+    window = window_for_workspace(monkeypatch, workspace)
+    window.resize(900, 600)
+    window.show()
+    window.navigate_to("待归档任务")
+    QApplication.processEvents()
+    page = window.page_stack.currentWidget()
+    quick_add = page.findChild(QLineEdit, "inboxQuickAdd")
+    quick_add.setText("不应恢复的草稿")
+    target_project = next(combo for combo in page.findChildren(QComboBox) if combo.findText("第二项目") >= 0)
+    target_project.setCurrentText("第二项目")
+    table = page.findChild(QTableWidget)
+    selected_row = table.rowCount() - 1
+    table.selectRow(selected_row)
+    table.verticalScrollBar().setValue(table.verticalScrollBar().maximum())
+    selected_item_id = table.item(selected_row, 0).data(Qt.UserRole)
+    assert table.verticalScrollBar().value() > 0
+
+    dialogs = []
+    monkeypatch.setattr(app_module.InboxTaskDialog, "exec", lambda dialog: dialogs.append(dialog) or QDialog.Accepted)
+    next(button for button in page.findChildren(QPushButton) if button.text() == "编辑").click()
+    QApplication.processEvents()
+
+    restored_page = window.page_stack.currentWidget()
+    restored_quick_add = restored_page.findChild(QLineEdit, "inboxQuickAdd")
+    restored_target = next(combo for combo in restored_page.findChildren(QComboBox) if combo.findText("第二项目") >= 0)
+    restored_table = restored_page.findChild(QTableWidget)
+    assert dialogs and dialogs[0].parentWidget() is page
+    assert restored_quick_add.text() == ""
+    assert restored_target.currentText() == "第二项目"
+    assert restored_table.item(restored_table.currentRow(), 0).data(Qt.UserRole) == selected_item_id
+    assert restored_table.verticalScrollBar().value() > 0
     window.close()
 
 

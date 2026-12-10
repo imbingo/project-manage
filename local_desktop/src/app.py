@@ -2000,17 +2000,30 @@ class MainWindow(QMainWindow):
         self.navigate_to("任务计划")
 
     def _show_page(self, name: str, builder) -> None:
+        def page_children(page: QWidget, widget_type: type[QWidget]) -> list[QWidget]:
+            children = page.findChildren(widget_type)
+
+            def belongs_to_page(widget: QWidget) -> bool:
+                ancestor = widget.parentWidget()
+                while ancestor is not None and ancestor is not page:
+                    if isinstance(ancestor, QDialog):
+                        return False
+                    ancestor = ancestor.parentWidget()
+                return ancestor is page
+
+            return [widget for widget in children if belongs_to_page(widget)]
+
         if name != "任务计划":
             old = self.page_widgets.get(name)
             state = None
             if old is not None:
                 line_edits = [
-                    field for field in old.findChildren(QLineEdit)
+                    field for field in page_children(old, QLineEdit)
                     if field.objectName() != "inboxQuickAdd"
                     and not isinstance(field.parentWidget(), (QAbstractSpinBox, QComboBox))
                 ]
-                combos = old.findChildren(QComboBox)
-                tables = old.findChildren(QTableWidget)
+                combos = page_children(old, QComboBox)
+                tables = page_children(old, QTableWidget)
                 pending_table_scroll = getattr(old, "_pending_table_scroll", None)
                 table_states = []
                 for index, table in enumerate(tables):
@@ -2041,12 +2054,12 @@ class MainWindow(QMainWindow):
             self.page_stack.addWidget(page)
             if state and state["page_name"] == name:
                 line_edits = [
-                    field for field in page.findChildren(QLineEdit)
+                    field for field in page_children(page, QLineEdit)
                     if field.objectName() != "inboxQuickAdd"
                     and not isinstance(field.parentWidget(), (QAbstractSpinBox, QComboBox))
                 ]
-                combos = page.findChildren(QComboBox)
-                tables = page.findChildren(QTableWidget)
+                combos = page_children(page, QComboBox)
+                tables = page_children(page, QTableWidget)
                 counts = (len(line_edits), len(combos), len(tables))
                 if counts == state["counts"]:
                     for field, text in zip(line_edits, state["line_edits"]):
