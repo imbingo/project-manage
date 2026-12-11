@@ -10,10 +10,10 @@ import tempfile
 import time
 import wave
 
-from PySide6.QtCore import QEvent, QObject, QPointF, QRectF, QSettings, Qt, QTimer, QUrl
+from PySide6.QtCore import QEvent, QObject, QPoint, QPointF, QRectF, QSettings, Qt, QTimer, QUrl
 from PySide6.QtGui import QColor, QPainter, QPainterPath, QPen, QPixmap, QPolygonF
 from PySide6.QtWidgets import (QApplication, QCheckBox, QDialog, QHBoxLayout, QLabel,
-                             QPushButton, QSlider, QVBoxLayout, QWidget)
+                             QPushButton, QMenu, QSlider, QVBoxLayout, QWidget)
 from .input_feedback import WindowsInputListener
 
 
@@ -145,6 +145,65 @@ class Collie(QWidget):
             p.drawLine(110, 21, 116, 27); p.drawLine(116, 27, 128, 13)
 
 
+class DesktopPetWindow(QWidget):
+    """Parentless tool window: stays visible when the workspace is minimized."""
+    def __init__(self, controller):
+        super().__init__(None, Qt.Tool | Qt.FramelessWindowHint | Qt.WindowStaysOnTopHint
+                         | Qt.WindowDoesNotAcceptFocus)
+        self.controller = controller
+        self.setWindowTitle('边牧桌面小伙伴')
+        self.setAttribute(Qt.WA_TranslucentBackground)
+        self.setAttribute(Qt.WA_ShowWithoutActivating)
+        self.setFixedSize(160, 108)
+        self.dog = Collie(self)
+        self.dog.setGeometry(0, 12, 160, 92)
+        self.dog.installEventFilter(self)
+        self.drag_origin = None
+        self.start_position = None
+        self.dog.setToolTip('拖动移动边牧；右键打开设置、收回侧栏或显示主窗口')
+        screen = QApplication.primaryScreen().availableGeometry()
+        x = controller.settings.value('pet_x', screen.right() - 180, type=int)
+        y = controller.settings.value('pet_y', screen.bottom() - 130, type=int)
+        screens = [item.availableGeometry() for item in QApplication.screens()]
+        target = next((item for item in screens if item.contains(QPoint(x, y))), screen)
+        self.move(max(target.left(), min(x, target.right() - self.width() + 1)),
+                  max(target.top(), min(y, target.bottom() - self.height() + 1)))
+
+    def eventFilter(self, obj, event):
+        if obj is self.dog:
+            if event.type() == QEvent.MouseButtonPress and event.button() == Qt.LeftButton:
+                self.drag_origin = event.globalPosition().toPoint()
+                self.start_position = self.pos()
+            elif event.type() == QEvent.MouseMove and self.drag_origin is not None:
+                offset = event.globalPosition().toPoint() - self.drag_origin
+                if offset.manhattanLength() >= QApplication.startDragDistance():
+                    self.move(self.start_position + offset)
+                    return True
+            elif event.type() == QEvent.MouseButtonRelease and event.button() == Qt.LeftButton:
+                self.drag_origin = None
+                # Keep the pet recoverable if dragged beyond a monitor edge.
+                screen = (QApplication.screenAt(self.frameGeometry().center())
+                          or QApplication.primaryScreen()).availableGeometry()
+                self.move(max(screen.left(), min(self.x(), screen.right() - self.width() + 1)),
+                          max(screen.top(), min(self.y(), screen.bottom() - self.height() + 1)))
+                self.controller.settings.setValue('pet_x', self.x())
+                self.controller.settings.setValue('pet_y', self.y())
+        return super().eventFilter(obj, event)
+
+    def contextMenuEvent(self, event):
+        menu = QMenu(self)
+        menu.addAction('边牧与输入声音设置', self.controller.show_settings)
+        def show_workspace():
+            window = self.controller.parent()
+            window.showNormal()
+            window.raise_()
+            window.activateWindow()
+        menu.addAction('显示项目工具', show_workspace)
+        menu.addAction('收回到软件侧栏', lambda: self.controller._option('floating', False))
+        menu.addAction('隐藏边牧', lambda: self.controller._option('visible', False))
+        menu.exec(event.globalPos())
+
+
 class CompanionController(QObject):
     def __init__(self, parent, settings=None):
         super().__init__(parent)
@@ -157,12 +216,14 @@ class CompanionController(QObject):
         self.temp = None
         self.audio_error = ''
         self.failure = ''
+        self._shutdown = False
         self.enabled = self.flag('sound', False)
         self.global_enabled = False  # Every launch requires explicit opt-in.
         self.dog.animations = self.flag('animations', True)
         if not self.dog.animations:
             self.dog.timer.stop()
-        self.dog.setVisible(self.flag('visible', True))
+        self.pet_window = DesktopPetWindow(self)
+        self._sync_appearance()
         QApplication.instance().installEventFilter(self)
         QApplication.instance().aboutToQuit.connect(self.shutdown)
 
@@ -204,7 +265,7 @@ class CompanionController(QObject):
         self.last[kind] = now
         if not self.flag(kind, True):
             return
-        self.dog.react(kind)
+        self.react(kind)
         if self.enabled:
             self.prepare_audio()
             effect = self.effects.get(kind)
@@ -251,7 +312,28 @@ class CompanionController(QObject):
         self.global_ready = False
         self.global_enabled = False
 
+    def react(self, state):
+        self.dog.react(state)
+        self.pet_window.dog.react(state)
+
+    def _sync_appearance(self):
+        visible = self.flag('visible', True)
+        floating = self.flag('floating', False)
+        self.dog.setVisible(visible and not floating)
+        self.pet_window.setVisible(visible and floating)
+        for dog, intended_visible in ((self.dog, visible and not floating),
+                                      (self.pet_window.dog, visible and floating)):
+            dog.animations = self.flag('animations', True)
+            if dog.animations and intended_visible:
+                dog.timer.start(50)
+            else:
+                dog.timer.stop()
+            dog.update()
+
     def shutdown(self):
+        if self._shutdown:
+            return
+        self._shutdown = True
         self.global_enabled = False
         self.global_ready = False
         if self.listener:
@@ -261,15 +343,19 @@ class CompanionController(QObject):
             effect.stop()
         QApplication.instance().removeEventFilter(self)
         self.dog.timer.stop()
+        self.pet_window.dog.timer.stop()
+        self.pet_window.close()
+        self.pet_window.deleteLater()
 
     def show_settings(self):
-        dialog = QDialog(self.parent())
+        dialog = QDialog(self.pet_window if self.pet_window.isVisible() else self.parent())
         dialog.setWindowTitle('边牧与输入声音')
         dialog.resize(440, 440)
         layout = QVBoxLayout(dialog)
         intro = QLabel('边牧回应操作；声音为本地合成的鼠标 / 键盘声，无狗叫。\n全局反馈仅在本软件运行期间生效，每次启动需手动开启。')
         intro.setWordWrap(True); layout.addWidget(intro)
-        for label, key, default in [('显示边牧', 'visible', True), ('边牧动作', 'animations', True),
+        for label, key, default in [('显示边牧', 'visible', True), ('桌面浮窗（置顶、可拖动）', 'floating', False),
+                                     ('边牧动作', 'animations', True),
                                      ('开启操作声音', 'sound', False), ('键盘敲击声', 'keyboard', True),
                                      ('鼠标点击声', 'mouse', True)]:
             box = QCheckBox(label)
@@ -307,11 +393,8 @@ class CompanionController(QObject):
 
     def _option(self, key, checked):
         self.settings.setValue(key, checked)
-        if key == 'visible': self.dog.setVisible(checked)
-        if key == 'animations':
-            self.dog.animations = checked
-            self.dog.timer.start(50) if checked else self.dog.timer.stop()
-            self.dog.update()
+        if key in ('visible', 'floating', 'animations'):
+            self._sync_appearance()
         if key == 'sound':
             self.enabled = checked
             if not checked:

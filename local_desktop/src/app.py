@@ -4556,7 +4556,7 @@ class MainWindow(QMainWindow):
         self._completion_states = states
         self.refresh()
         if completed and self.companion.dog.animations:
-            self.companion.dog.react('complete')
+            self.companion.react('complete')
             self.plan.completion_task_id = completed[-1][1]
             self.plan.viewport().update()
             self._completion_timer.start(800)
@@ -4900,7 +4900,7 @@ class MainWindow(QMainWindow):
             return
         self.persist()
         if self.companion.dog.state != 'complete' or time.monotonic() >= self.companion.dog.until:
-            self.companion.dog.react('saved')
+            self.companion.react('saved')
 
     def _sync_task_archive(self, project: Project, task: Task, values: dict) -> None:
         archive_path = values.get("archivePath", "").strip()

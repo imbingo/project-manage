@@ -140,3 +140,50 @@ def test_windows_hooks_receive_other_process_input_and_stop():
     subprocess.run([sys.executable, '-c', script], check=True)
     QTest.qWait(100); QApplication.processEvents()
     assert len(received) == count
+
+
+def test_desktop_pet_survives_workspace_minimize_and_can_dock(tmp_path):
+    from PySide6.QtCore import Qt
+    qapp()
+    workspace = QWidget()
+    workspace.show()
+    controller = CompanionController(workspace, QSettings(str(tmp_path / 'float.ini'), QSettings.IniFormat))
+    try:
+        controller._option('floating', True)
+        pet = controller.pet_window
+        QApplication.processEvents()
+        assert pet.parentWidget() is None
+        assert pet.isVisible() and not controller.dog.isVisible()
+        assert pet.windowFlags() & Qt.WindowStaysOnTopHint
+        assert pet.testAttribute(Qt.WA_ShowWithoutActivating)
+        workspace.showMinimized()
+        QApplication.processEvents()
+        assert pet.isVisible()
+        if sys.platform == 'win32':
+            assert ctypes.windll.user32.IsWindowVisible(int(pet.winId()))
+            assert not ctypes.windll.user32.IsIconic(int(pet.winId()))
+        from PySide6.QtCore import QPointF, QEvent
+        from PySide6.QtGui import QMouseEvent
+        start = pet.pos()
+        anchor = pet.dog.mapToGlobal(pet.dog.rect().center())
+        for kind, point in [(QEvent.MouseButtonPress, anchor),
+                            (QEvent.MouseMove, anchor + __import__('PySide6.QtCore', fromlist=['QPoint']).QPoint(-30, -25)),
+                            (QEvent.MouseButtonRelease, anchor + __import__('PySide6.QtCore', fromlist=['QPoint']).QPoint(-30, -25))]:
+            event = QMouseEvent(kind, QPointF(50, 40), QPointF(point), Qt.LeftButton,
+                                Qt.LeftButton if kind != QEvent.MouseButtonRelease else Qt.NoButton,
+                                Qt.NoModifier)
+            QApplication.sendEvent(pet.dog, event)
+        assert pet.pos() != start
+        assert controller.settings.value('pet_x', type=int) == pet.x()
+        controller.react('complete')
+        assert pet.dog.state == 'complete'
+        controller._option('visible', False)
+        assert not pet.isVisible()
+        controller._option('visible', True)
+        assert pet.isVisible()
+        workspace.showNormal()
+        controller._option('floating', False)
+        assert not pet.isVisible() and controller.dog.isVisible()
+    finally:
+        controller.shutdown()
+        workspace.close()
