@@ -159,9 +159,6 @@ def test_desktop_pet_survives_workspace_minimize_and_can_dock(tmp_path):
         workspace.showMinimized()
         QApplication.processEvents()
         assert pet.isVisible()
-        if sys.platform == 'win32':
-            assert ctypes.windll.user32.IsWindowVisible(int(pet.winId()))
-            assert not ctypes.windll.user32.IsIconic(int(pet.winId()))
         from PySide6.QtCore import QPointF, QEvent
         from PySide6.QtGui import QMouseEvent
         start = pet.pos()
@@ -187,3 +184,46 @@ def test_desktop_pet_survives_workspace_minimize_and_can_dock(tmp_path):
     finally:
         controller.shutdown()
         workspace.close()
+
+
+@pytest.mark.skipif(sys.platform != 'win32', reason='Requires a native Windows desktop')
+def test_windows_native_pet_remains_visible_when_workspace_minimized(tmp_path):
+    # The suite uses Qt offscreen widgets, whose winId is not an HWND.
+    # Verify actual desktop visibility in a fresh process using the Windows QPA.
+    import os
+    import subprocess
+    script = """
+import ctypes
+from ctypes import wintypes
+import sys
+from PySide6.QtWidgets import QApplication, QWidget
+from PySide6.QtCore import QSettings
+from PySide6.QtTest import QTest
+from src.companion import CompanionController
+app = QApplication([])
+workspace = QWidget()
+workspace.resize(700, 500)
+workspace.show()
+controller = CompanionController(workspace, QSettings(sys.argv[1], QSettings.IniFormat))
+visible = ctypes.windll.user32.IsWindowVisible
+visible.argtypes = [wintypes.HWND]
+try:
+    controller._option('floating', True)
+    QTest.qWait(100)
+    app.processEvents()
+    pet = controller.pet_window
+    assert visible(int(pet.winId())), 'Native pet was not shown'
+    workspace.showMinimized()
+    QTest.qWait(100)
+    app.processEvents()
+    assert visible(int(pet.winId())), 'Workspace minimization hid the pet'
+    controller._option('visible', False)
+    assert not visible(int(pet.winId())), 'Hide did not hide the native pet'
+finally:
+    controller.shutdown()
+    workspace.close()
+"""
+    environment = dict(os.environ, QT_QPA_PLATFORM='windows')
+    result = subprocess.run([sys.executable, '-c', script, str(tmp_path / 'native.ini')],
+                            env=environment, capture_output=True, text=True, timeout=30)
+    assert result.returncode == 0, result.stdout + result.stderr
