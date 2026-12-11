@@ -296,19 +296,23 @@ class CompanionController(QObject):
         self.listener.start()
 
     def _global_input(self, kind):
-        if self.global_enabled:
+        if self.global_enabled and self.sender() is self.listener:
             self.input(kind)
 
     def _ready(self):
-        if self.global_enabled:
+        if self.global_enabled and self.sender() is self.listener:
             self.global_ready = True
 
     def _failed(self, message):
+        if self.sender() is not self.listener:
+            return
         self.failure = message
         self.global_ready = False
         self.global_enabled = False
 
     def _finished(self):
+        if self.sender() is not self.listener:
+            return
         self.global_ready = False
         self.global_enabled = False
 

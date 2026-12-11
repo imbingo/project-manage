@@ -1,6 +1,7 @@
 """Read-only daily recap; optional next step stays outside workspace schema."""
 from PySide6.QtWidgets import (QDialog, QFileDialog, QFrame, QHBoxLayout, QLabel,
                              QLineEdit, QPushButton, QScrollArea, QVBoxLayout)
+from PySide6.QtCore import Qt
 from .models import today
 
 
@@ -40,6 +41,8 @@ def show_daily_wrap(parent, workspace, settings):
     content.addWidget(next_step)
     content.addWidget(QLabel('今天辛苦啦，明天继续。'))
     content.addStretch()
+    for label in card.findChildren(QLabel):
+        label.setTextFormat(Qt.PlainText)
     scroll.setWidget(card); layout.addWidget(scroll)
     layout.addWidget(QLabel('仅汇总已有记录，不自动修改任务或日报。'))
     actions = QHBoxLayout(); layout.addLayout(actions)
