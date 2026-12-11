@@ -4,6 +4,7 @@ import ctypes
 import subprocess
 import sys
 import tempfile
+import time
 from datetime import date
 from pathlib import Path
 
@@ -48,6 +49,8 @@ from PySide6.QtWidgets import (
     QVBoxLayout,
     QWidget,
 )
+
+from .companion import CompanionController
 
 from .import_export import (
     dump_workspace_json,
@@ -1086,6 +1089,7 @@ class Sidebar(QFrame):
 
         layout.addStretch()
         health = QFrame()
+        health.setMinimumHeight(118)
         health.setStyleSheet("background:#f7f9fc;border:1px solid #e6ebf1;border-radius:12px;")
         health_layout = QVBoxLayout(health)
         health_layout.setContentsMargins(14, 13, 14, 13)
@@ -1327,6 +1331,8 @@ class TaskPlanWidget(QAbstractScrollArea):
                 continue
             selected = task.id == self.selected_task_id
             painter.fillRect(QRectF(0, y, rect.width(), self.row_height), QColor("#eff6ff") if selected else QColor("#ffffff" if row % 2 == 0 else "#fcfcfd"))
+            if getattr(self, "completion_task_id", None) == task.id:
+                painter.fillRect(QRectF(0, y, rect.width(), self.row_height), QColor("#e4f5e9"))
             painter.setPen(QColor("#eef2f7"))
             painter.drawLine(0, int(y + self.row_height - 1), rect.width(), int(y + self.row_height - 1))
             painter.save()
@@ -1650,6 +1656,16 @@ class MainWindow(QMainWindow):
         self.resize(1680, 980)
         self.setMinimumSize(860, 600)
         self._build_ui()
+        self.companion = CompanionController(self)
+        sidebar_layout = self.sidebar.layout()
+        sidebar_layout.insertWidget(sidebar_layout.count() - 1, self.companion.dog)
+        settings_button = QPushButton("边牧与输入声音 ⚙")
+        settings_button.clicked.connect(self.companion.show_settings)
+        sidebar_layout.insertWidget(sidebar_layout.count() - 1, settings_button)
+        self._completion_states = self._task_states()
+        self._completion_timer = QTimer(self)
+        self._completion_timer.setSingleShot(True)
+        self._completion_timer.timeout.connect(self._clear_completion_feedback)
         self._install_shortcuts()
         self.refresh()
         QTimer.singleShot(0, lambda: self.plan.center_on_date(today()))
@@ -1724,7 +1740,14 @@ class MainWindow(QMainWindow):
         body_layout.setSpacing(12)
         self.sidebar = Sidebar(self.navigate_to, self.refresh_today)
         self.refresh_today_button = self.sidebar.refresh_button
-        body_layout.addWidget(self.sidebar)
+        sidebar_scroll = QScrollArea()
+        sidebar_scroll.setFrameShape(QFrame.NoFrame)
+        sidebar_scroll.setWidgetResizable(True)
+        sidebar_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        sidebar_scroll.setFixedWidth(230)
+        sidebar_scroll.setWidget(self.sidebar)
+        self.sidebar.setMinimumHeight(790)
+        body_layout.addWidget(sidebar_scroll)
 
         self.page_stack = QStackedWidget()
         self.page_widgets: dict[str, QWidget] = {}
@@ -2488,6 +2511,9 @@ class MainWindow(QMainWindow):
                 button.setObjectName(obj)
             button.clicked.connect(handler)
             actions.addWidget(button)
+        wrap_button = QPushButton("今日收工")
+        wrap_button.clicked.connect(self.show_daily_wrap)
+        actions.addWidget(wrap_button)
         actions.addStretch()
         layout.addLayout(actions)
         render()
@@ -4514,9 +4540,35 @@ class MainWindow(QMainWindow):
             return
         self._save_log_values(None, dialog.values())
 
+    def _task_states(self):
+        return {(project.id, task.id): task.status
+                for project in self.workspace.projects for task in project.tasks}
+
+    def _clear_completion_feedback(self):
+        self.plan.completion_task_id = None
+        self.plan.viewport().update()
+
     def persist(self) -> None:
         save_workspace(self.workspace)
+        states = self._task_states()
+        completed = [key for key, status in states.items()
+                     if status == "Closed" and self._completion_states.get(key) not in (None, "Closed")]
+        self._completion_states = states
         self.refresh()
+        if completed and self.companion.dog.animations:
+            self.companion.react('complete')
+            self.plan.completion_task_id = completed[-1][1]
+            self.plan.viewport().update()
+            self._completion_timer.start(800)
+            self.statusBar().showMessage("✓ 任务已完成，进度已保存", 2000)
+
+    def closeEvent(self, event):
+        self.companion.shutdown()
+        super().closeEvent(event)
+
+    def show_daily_wrap(self):
+        from .daily_wrap import show_daily_wrap
+        show_daily_wrap(self, self.workspace, self.companion.settings)
 
     def _set_archive_root(self, path: str) -> bool:
         if not path:
@@ -4847,6 +4899,8 @@ class MainWindow(QMainWindow):
             show_warning(self, "保存失败", str(exc))
             return
         self.persist()
+        if self.companion.dog.state != 'complete' or time.monotonic() >= self.companion.dog.until:
+            self.companion.react('saved')
 
     def _sync_task_archive(self, project: Project, task: Task, values: dict) -> None:
         archive_path = values.get("archivePath", "").strip()
