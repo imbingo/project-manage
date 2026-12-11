@@ -11,7 +11,7 @@ import time
 import wave
 
 from PySide6.QtCore import QEvent, QObject, QPointF, QRectF, QSettings, Qt, QTimer, QUrl
-from PySide6.QtGui import QColor, QPainter, QPainterPath, QPen, QPolygonF
+from PySide6.QtGui import QColor, QPainter, QPainterPath, QPen, QPixmap, QPolygonF
 from PySide6.QtWidgets import (QApplication, QCheckBox, QDialog, QHBoxLayout, QLabel,
                              QPushButton, QSlider, QVBoxLayout, QWidget)
 from .input_feedback import WindowsInputListener
@@ -39,6 +39,8 @@ class Collie(QWidget):
         self.setFixedHeight(92)
         self.setCursor(Qt.PointingHandCursor)
         self.setToolTip("点击和边牧打个招呼；右侧设置可开启全局鼠标 / 键盘声")
+        base = Path(getattr(sys, '_MEIPASS', Path(__file__).resolve().parents[1]))
+        self.sprites = QPixmap(str(base / 'assets' / 'collie-sprites.png'))
         self.state = 'idle'
         self.until = 0.0
         self.started = time.monotonic()
@@ -64,10 +66,27 @@ class Collie(QWidget):
     def paintEvent(self, _event):
         p = QPainter(self)
         p.setRenderHint(QPainter.Antialiasing)
-        p.translate((self.width() - 160) / 2, 0)
         t = time.monotonic() - self.started if self.animations else 0
         state = self.state if time.monotonic() < self.until else 'idle'
         active = state != 'idle'
+        if not self.sprites.isNull():
+            frame = {'idle': 0, 'saved': 1, 'complete': 2, 'greet': 3}.get(state, 0)
+            if state in ('keyboard', 'mouse'):
+                frame = 1 if int(t * 12) % 2 else 0
+            cell_w, cell_h = self.sprites.width() / 2, self.sprites.height() / 2
+            source = QRectF((frame % 2) * cell_w, (frame // 2) * cell_h, cell_w, cell_h)
+            bounce = math.sin(t * 16) * 1.5 if active else math.sin(t * 1.6) * 0.4
+            p.setRenderHint(QPainter.SmoothPixmapTransform)
+            p.translate(self.width() / 2, 85 + bounce)
+            if state == 'greet':
+                p.rotate(math.sin(t * 5) * 3)
+            p.drawPixmap(QRectF(-53, -91, 106, 106), self.sprites, source)
+            if state == 'idle' and self.animations and t % 5 > 4.85:
+                p.setPen(QPen(QColor('#343235'), 2.5, Qt.SolidLine, Qt.RoundCap))
+                p.drawLine(QPointF(-20, -25), QPointF(-15, -25))
+                p.drawLine(QPointF(8, -25), QPointF(13, -25))
+            return
+        p.translate((self.width() - 160) / 2, 0)
         lift = 9 if state == 'complete' else (3 if state == 'saved' else 0)
         bob = math.sin(t * 25) * 2 if state in ('keyboard', 'mouse') else 0
         p.setPen(Qt.NoPen)

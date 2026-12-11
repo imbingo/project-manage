@@ -1089,6 +1089,7 @@ class Sidebar(QFrame):
 
         layout.addStretch()
         health = QFrame()
+        health.setMinimumHeight(118)
         health.setStyleSheet("background:#f7f9fc;border:1px solid #e6ebf1;border-radius:12px;")
         health_layout = QVBoxLayout(health)
         health_layout.setContentsMargins(14, 13, 14, 13)
