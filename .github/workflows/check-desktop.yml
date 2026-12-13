@@ -1,0 +1,54 @@
+name: Validate Windows desktop changes
+on:
+  push:
+    branches:
+      - 'feature/border-collie-feedback'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  windows:
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: pwsh
+        working-directory: local_desktop
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install
+        run: python bootstrap.py --prepare
+      - name: Test including native global input hooks
+        env:
+          QT_QPA_PLATFORM: offscreen
+        run: |
+          & ../.venv/Scripts/python.exe -m pytest tests -q --junitxml=test-results.xml
+          if ($LASTEXITCODE -ne 0) {
+            [xml]$results = Get-Content test-results.xml
+            foreach ($case in $results.testsuites.testsuite.testcase) {
+              foreach ($failure in @($case.failure) + @($case.error)) {
+                if ($failure) {
+                  $message = "$($case.name): $($failure.InnerText)".Replace('%', '%25').Replace("`r", '%0D').Replace("`n", '%0A')
+                  Write-Output "::error::$message"
+                }
+              }
+            }
+            throw 'Tests failed'
+          }
+      - name: Build Windows installer
+        run: ./build_setup.ps1
+      - name: Packaged startup and export check
+        env:
+          QT_QPA_PLATFORM: offscreen
+        run: |
+          $exe = Get-ChildItem dist/Project_Manage_LocalV*.exe | Where-Object { $_.Name -notlike '*_Setup.exe' } | Select-Object -First 1
+          $env:PROJECT_MANAGE_SMOKE_DIR = Join-Path $env:RUNNER_TEMP 'collie-smoke'
+          $process = Start-Process $exe.FullName -ArgumentList '--smoke-test' -Wait -PassThru
+          if ($process.ExitCode -ne 0) { throw 'Packaged startup failed' }
+          if (!(Test-Path "$env:PROJECT_MANAGE_SMOKE_DIR/success.txt")) { throw 'No smoke result' }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: desktop-companion-preview
+          path: local_desktop/dist/*_Setup.exe
